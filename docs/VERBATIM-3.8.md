@@ -138,3 +138,16 @@ Settings › Updates has two new buttons:
   * an HFS+ image converted to compressed UDIF.
 * Bundled models come from `fetch_bundled_models.py`.
 * The Windows EXE uses PyInstaller and Inno Setup under Wine.
+
+## 8. What's next (research, December 2026)
+
+| Area | Best next step | Why |
+|---|---|---|
+| Voice | Make Fish Audio S2 Pro the default on Apple Silicon, with a few designed "house voices" saved once | It leads the open models on the Speech Arena and takes ElevenLabs-v3-style tags. Qwen3-TTS VoiceDesign creates new voices from a description. Neither has been heard on a real Mac yet. |
+| Voice, Hindi | Chatterbox Multilingual v3 through mlx-audio for Hindi and Indian languages; keep Supertonic for speed | Qwen3-TTS has no Hindi. Chatterbox is MIT and covers 23 languages, but it is no longer maintained. |
+| Music | ACE-Step 1.5 XL (4B, April 2026), plus a LoRA trained on 8–20 Infinite Story songs (about an hour on a 24 GB GPU) for a house sound | The base model has good vocals; a LoRA gives a consistent style. |
+| Music, research | YuE2-3B (September 2026, CC BY-NC) on the Cloud GPU for full songs with an editable score | Its paper reports a near tie with Suno v5 in blind tests (experts still prefer Suno v6). It needs 24 GB of NVIDIA memory, so it can't run on a Mac. |
+| Instrumentals | Stable Audio 3 Medium for beds and scores | Strong instrumentals; Community licence below USD 1 M revenue |
+| Separation | Add Mel-Band RoFormer vocals (MIT, GPU) beside UVR, and the MRX fast mode for long films | Cleaner vocals; MRX is about 50× faster than TIGER |
+| Lip-sync | LatentSync 1.6 on the Cloud GPU for final films; keep Wav2Lip locally for checks | Higher quality |
+| Product | Sync the Learning library to a shared team folder; A/B "which take is better" voting that feeds the taste profile | Lets the whole team shape the results |
