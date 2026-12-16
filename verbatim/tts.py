@@ -91,7 +91,17 @@ def voices_for(lang: str, extended: bool = True) -> list[Voice]:
     vs = sorted(vs, key=lambda v: (v.engine != "st", v.gender != "female", v.id))
     if not extended:
         return vs
-    return custom_voices(lang) + expressive_voices(lang) + omni_voices(lang) + vs + cloud_voices(lang)
+    return hd_voices(lang) + custom_voices(lang) + expressive_voices(lang) + omni_voices(lang) + vs + cloud_voices(lang)
+
+
+def hd_voices(lang: str) -> list[Voice]:
+    """3.8 HD voices (Fish Audio S2 Pro / Qwen3-TTS) — listed first when installed."""
+    try:
+        from . import hdvoice
+
+        return hdvoice.voices(lang)
+    except Exception:
+        return []
 
 
 # OmniVoice "voice design" presets — voices described by attributes, 600+ languages (no recording needed)
@@ -534,6 +544,14 @@ class Synth:
             return np.zeros(0, dtype=np.float32)
         d = direction or {}
         vid = f"ko:{voice}" if isinstance(voice, int) or str(voice).isdigit() else str(voice)
+        if vid.startswith("hd:"):
+            from . import hdvoice
+
+            a, r = hdvoice.speak(text, lang, vid, d, seed=abs(hash(vid)) % 100000)
+            a = resample(a, r)
+            if abs(speed - 1.0) > 0.02:
+                a = time_stretch(a, speed)
+            return a
         if vid.startswith("my:"):
             from . import voicelab
 

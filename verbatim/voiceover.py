@@ -155,6 +155,9 @@ class Request:
     mood: str = ""                       # bed mood when generating ("" = the style's)
     music_level: float = -20.0           # music under speech (dB)
     quality: str = "studio"
+    beats: str = ""                      # 3.8 lanes: a beats style from beats.STYLES ("" = no beats lane)
+    beats_bpm: float = 0.0
+    sfx: str = ""                        # an SFX pack from beats.PACKS ("" = no SFX lane)
 
 
 def library_path(output_dir) -> Path:
@@ -218,34 +221,34 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     voice = Path(out["voice"])
     res = {"folder": str(folder), "voice_wav": str(voice), "style": st.name, "duration": job.duration}
     res["voice_mp3"] = _mp3(voice, f"{req.title} (voice)")
+    from . import mixer
+
+    sess = mixer.Session(str(folder), req.title, duck_db=float(min(-4.0, req.music_level + 8.0)))
+    sess.set_lane("voice", str(voice), f"{req.voice_name or 'Voice'} · {st.name}")
+    secs = job.duration + 7.0
     if req.music != "none":
-        say(0.75, "Scoring the music bed…")
-        bed_file = req.music_file if req.music == "file" and req.music_file else ""
-        if not bed_file:
-            from . import beds
-            from .voicelab import read_wav
-
-            v, sr = read_wav(voice)
-            secs = len(v) / sr + 7.0
-            bed = beds.generate(req.mood or st.mood, secs, seed=len(req.script))
-            bed_file = str(folder / "music bed.wav")
-            write_stereo_wav(Path(bed_file), bed)
-        from .voicelab import read_wav
-
-        v, sr = read_wav(voice)
-        from .tts import resample
-
-        v = resample(v, sr, 48000)
-        lines = [(ln.start, ln.start + ln.spoken, ln.emotion, ln.intensity) for ln in job.lines if ln.spoken]
-        mm = mix_with_music(v, BedSettings(file=bed_file, duck_db=req.music_level), lines, extra_tail=True)
-        mw = folder / f"{safe} — voice + music.wav"
-        write_stereo_wav(mw, mm)
-        res["music_wav"] = str(mw)
-        res["music_mp3"] = _mp3(mw, f"{req.title} (voice + music)")
-        res["bed"] = bed_file
+        say(0.75, "Scoring the music lane…")
+        if req.music == "file" and req.music_file:
+            sess.set_lane("music", req.music_file, "File: " + Path(req.music_file).name)
+        else:
+            make_music_lane(sess, req.mood or st.mood, secs, seed=len(req.script))
+    if req.beats:
+        say(0.8, "Laying the beats lane…")
+        make_beats_lane(sess, req.beats, secs, req.beats_bpm)
+    if req.sfx:
+        say(0.84, "Placing sound effects…")
+        make_sfx_lane(sess, req.sfx)
+    if len(sess.lanes) > 1:
+        say(0.88, "Mixing the lanes…")
+        mx = mixer.render(sess, lambda f, m: say(0.88 + 0.09 * f, m))
+        res["music_wav"], res["music_mp3"] = mx["mix_wav"], mx["mix_mp3"]
+        res["stems"] = mx["stems"]
+    else:
+        sess.save()
+    res["session"] = str(sess.path)
     say(0.98, "Saving…")
     files = {"Voice only (MP3)": res.get("voice_mp3", ""), "Voice only (WAV)": res["voice_wav"],
-             "Voice + music (MP3)": res.get("music_mp3", ""), "Voice + music (WAV)": res.get("music_wav", "")}
+             "Full mix (MP3)": res.get("music_mp3", ""), "Full mix (WAV)": res.get("music_wav", "")}
     record(output_dir, {"id": uuid.uuid4().hex[:12], "title": req.title, "voice_name": req.voice_name,
                         "style": st.name, "created": datetime.now().isoformat(timespec="seconds"),
                         "duration": job.duration, "files": {k: v for k, v in files.items() if v},
@@ -253,3 +256,48 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     res["files"] = {k: v for k, v in files.items() if v}
     say(1.0, "Voiceover ready.")
     return res
+
+
+# ------------------------------------------------------------------ 3.8 lanes: make or replace one lane
+
+def make_music_lane(sess, mood: str, seconds: float, seed: int = 7):
+    from . import beds, mixer
+
+    bed = beds.generate(mood, seconds, seed=seed)
+    f = Path(sess.folder) / f"lane — music ({mood.replace('/', ' ')}, {seed}).wav"
+    mixer.write(f, bed)
+    return sess.set_lane("music", str(f), f"Composed bed · {mood}")
+
+
+def make_beats_lane(sess, style: str, seconds: float, bpm: float = 0.0, seed: int = 3):
+    from . import beats, mixer
+
+    a = beats.generate_beats(style, seconds, bpm or None, seed)
+    f = Path(sess.folder) / f"lane — beats ({style}, {seed}).wav"
+    mixer.write(f, a)
+    b = bpm or beats.STYLES.get(style, {}).get("bpm", 0)
+    return sess.set_lane("beats", str(f), f"{style} · {b:.0f} BPM", loop=False)
+
+
+def make_sfx_lane(sess, pack: str, seed: int = 1):
+    from . import beats, mixer
+    from .voicelab import read_wav
+
+    vl = sess.lane("voice")
+    if not vl:
+        raise ValueError("Make the voice first — effects are placed around it.")
+    v, sr = read_wav(Path(vl.file))
+    a = beats.auto_sfx(v, sr, pack, len(v) / sr + sess.tail + 1)
+    f = Path(sess.folder) / f"lane — sfx ({pack.replace('/', ' ')}).wav"
+    mixer.write(f, a)
+    return sess.set_lane("sfx", str(f), f"SFX · {pack}", duck=False)
+
+
+def lane_seconds(sess) -> float:
+    from .voicelab import read_wav
+
+    vl = sess.lane("voice")
+    if vl and Path(vl.file).exists():
+        v, sr = read_wav(Path(vl.file))
+        return len(v) / sr + 7.0
+    return 60.0

@@ -43,6 +43,9 @@ def glyph_button(text: str, glyph: str, name: str = "", size: int = 18) -> QPush
 
 
 # ====================================================================== job centre
+from . import qt_workers as _qw  # noqa: E402
+
+
 class Job(QObject):
     changed = Signal()
     finished = Signal()
@@ -55,18 +58,24 @@ class Job(QObject):
         self.started = time.time()
 
     def progress(self, f: float, msg: str = ""):
+        if not _qw.on_gui_thread():
+            return _qw.main_thread(self.progress)(f, msg)
         self.frac = max(0.0, min(1.0, float(f)))
         if msg:
             self.msg = msg
         self.changed.emit()
 
     def done(self, files: dict | None = None, msg: str = "Done"):
+        if not _qw.on_gui_thread():
+            return _qw.main_thread(self.done)(files, msg)
         self.state, self.frac, self.msg = "done", 1.0, msg
         self.files = {k: v for k, v in (files or {}).items() if v and Path(str(v)).exists()}
         self.changed.emit()
         self.finished.emit()
 
     def fail(self, err: str):
+        if not _qw.on_gui_thread():
+            return _qw.main_thread(self.fail)(err)
         self.state, self.msg = "failed", err[:200]
         self.changed.emit()
 
@@ -171,7 +180,9 @@ NAV = [  # key, label, glyph, section
     ("music", "Music", "music", ""),
     ("video", "Video Localise", "translate", ""),
     ("film", "Feature Film", "film_reel", ""),
+    ("extract", "Extract Audio", "scissors", ""),
     ("library", "Library", "library", "YOURS"),
+    ("learn", "Learning", "sparkle", ""),
     ("activity", "Activity", "clock", ""),
     ("settings", "Settings", "gear", ""),
 ]
@@ -572,7 +583,9 @@ class HomePage(QWidget):
                  ("music", "Make a song", "Write lyrics, pick singers — male, female, duet, chorus.", "music"),
                  ("voice", "Clone & direct voices", "Your consented voices, translated and performed.", "voice"),
                  ("translate", "Localise a video", "Every language, subtitles, original music kept.", "video"),
-                 ("film_reel", "Dub a feature film", "Each actor's own voice, on the timeline, lip-synced.", "film")]
+                 ("film_reel", "Dub a feature film", "Each actor's own voice, on the timeline, lip-synced.", "film"),
+                 ("scissors", "Extract audio", "Pull the dialogue, music and effects out of any video.", "extract"),
+                 ("sparkle", "Teach VERBATIM", "Upload songs, voiceovers, lyrics and styles you love.", "learn")]
         for i, (g, title, text, key) in enumerate(tiles):
             grid.addWidget(Tile(g, title, text, lambda k=key: self.w.go(k), i), i // 3, i % 3)
         v.addLayout(grid)
@@ -633,12 +646,12 @@ def track(win, worker, title: str, kind: str = "task"):
     if not hasattr(win, "jobs"):
         return None
     j = win.jobs.add(title, kind)
-    worker.progress.connect(j.progress)
+    _qw.connect_main(worker.progress, j.progress)
 
     def fin(res, err):
         if err:
             j.fail(err)
         else:
             j.done(files_from(res))
-    worker.done.connect(fin)
+    _qw.connect_main(worker.done, fin)
     return j

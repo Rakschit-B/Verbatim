@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-WEIGHTS = {"like": 1.0, "favourite": 2.0, "download": 1.5, "bed": 1.5, "dislike": -2.0, "reroll": -0.3}
+WEIGHTS = {"learn": 2.0, "like": 1.0, "favourite": 2.0, "download": 1.5, "bed": 1.5, "dislike": -2.0, "reroll": -0.3}
 HALF_LIFE_DAYS = 120
 GENRES = {"pop", "rock", "hip hop", "rap", "edm", "house", "techno", "jazz", "blues", "classical", "cinematic",
           "orchestral", "folk", "country", "r&b", "soul", "funk", "lofi", "lo-fi", "ambient", "bollywood", "sufi",

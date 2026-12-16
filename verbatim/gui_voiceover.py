@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QGr
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSlider, QVBoxLayout, QWidget)
 
+from . import qt_workers
 from . import ui_theme as th
 from .gui_player import Cover, Media, fmt, save_copy
 
@@ -173,6 +174,22 @@ class VoiceoverCreator(QWidget):
         self.counter = _label("", "hint")
         row.addWidget(self.counter)
         v.addLayout(row)
+        hrow = QHBoxLayout()
+        self.hd_btn = QPushButton("  Get HD voices…")
+        self.hd_btn.setObjectName("ghost")
+        self.hd_btn.setIcon(th.icon("sparkle", _t()["ink"], 16))
+        self.hd_btn.setToolTip("Fish Audio S2 Pro and Qwen3-TTS — the large expressive voice models, on your computer")
+        self.hd_btn.clicked.connect(self.get_hd)
+        hrow.addWidget(self.hd_btn)
+        self.design_btn = QPushButton("  Design a voice…")
+        self.design_btn.setObjectName("ghost")
+        self.design_btn.setIcon(th.icon("wand", _t()["ink"], 16))
+        self.design_btn.setToolTip("Describe a voice in words — VERBATIM creates it (Qwen3-TTS VoiceDesign)")
+        self.design_btn.clicked.connect(self.design_voice)
+        hrow.addWidget(self.design_btn)
+        self.hd_note = _label("", "hint", wrap=True)
+        hrow.addWidget(self.hd_note, 1)
+        v.addLayout(hrow)
         v.addWidget(_label("STYLE", "kicker"))
         self.style_grid = QGridLayout()
         self.style_grid.setSpacing(8)
@@ -198,7 +215,7 @@ class VoiceoverCreator(QWidget):
         prow.addWidget(self.pace, 1)
         prow.addWidget(self.pace_lab)
         v.addLayout(prow)
-        v.addWidget(_label("MUSIC (FOR THE VOICE + MUSIC VERSION)", "kicker"))
+        v.addWidget(_label("LANES — MUSIC, BEATS AND SFX (EACH ONE CHANGEABLE LATER)", "kicker"))
         seg = QFrame()
         seg.setObjectName("segBar")
         sl = QHBoxLayout(seg)
@@ -241,6 +258,24 @@ class VoiceoverCreator(QWidget):
         lrow.addWidget(self.level, 1)
         lrow.addWidget(self.level_lab)
         v.addLayout(lrow)
+        brow = QHBoxLayout()
+        brow.addWidget(_label("Beats", "sub"))
+        self.beats = QComboBox()
+        from .beats import PACKS, STYLES
+
+        self.beats.addItem("No beats", "")
+        for k, st in STYLES.items():
+            self.beats.addItem(f"{k} · {st['bpm']} BPM", k)
+        brow.addWidget(self.beats, 1)
+        brow.addWidget(_label("SFX", "sub"))
+        self.sfx = QComboBox()
+        self.sfx.addItem("No effects", "")
+        for k in PACKS:
+            self.sfx.addItem(k, k)
+        brow.addWidget(self.sfx, 1)
+        v.addLayout(brow)
+        v.addWidget(_label("Voice, music, beats and effects are made as separate lanes — change, mute or replace any "
+                           "one without touching the others.", "hint", wrap=True))
         v.addStretch()
         sc.setWidget(inner)
         outer.addWidget(sc, 1)
@@ -253,16 +288,23 @@ class VoiceoverCreator(QWidget):
         self.on_music_mode(0)
         return c
 
-    # ------------------------------------------------------------ right: two results
+    # ------------------------------------------------------------ right: results + lanes
     def _results(self):
         c = _card()
-        c.setFixedWidth(420)
-        v = QVBoxLayout(c)
+        c.setFixedWidth(460)
+        outer = QVBoxLayout(c)
+        outer.setContentsMargins(0, 0, 0, 0)
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setFrameShape(QFrame.NoFrame)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        v = QVBoxLayout(inner)
         v.setContentsMargins(18, 18, 18, 18)
         v.setSpacing(12)
         v.addWidget(_label("Your voiceover", "h2"))
         self.out_voice = OutputCard("Voice only", "mic_on", 0)
-        self.out_music = OutputCard("Voice + music", "music", 1)
+        self.out_music = OutputCard("Full mix", "music", 1)
         v.addWidget(self.out_voice)
         v.addWidget(self.out_music)
         self.status = _label("Write a script, pick a voice and a style, then Create.", "hint", wrap=True)
@@ -272,11 +314,36 @@ class VoiceoverCreator(QWidget):
         self.bar.setTextVisible(False)
         self.bar.setVisible(False)
         v.addWidget(self.bar)
+        head = QHBoxLayout()
+        head.addWidget(_label("LANES", "kicker"))
+        head.addStretch()
+        self.zip_btn = QPushButton("⬇  Stems (ZIP)")
+        self.zip_btn.setObjectName("dl")
+        self.zip_btn.clicked.connect(self.save_stems)
+        head.addWidget(self.zip_btn)
+        self.remix_btn = QPushButton("Remix")
+        self.remix_btn.setObjectName("primary")
+        self.remix_btn.clicked.connect(self.remix)
+        head.addWidget(self.remix_btn)
+        v.addLayout(head)
+        self.lanes_box = QVBoxLayout()
+        self.lanes_box.setSpacing(8)
+        v.addLayout(self.lanes_box)
+        self.sess = None
+        self.paint_lanes()
         v.addWidget(_label("RECENT", "kicker"))
         self.recent = QVBoxLayout()
         self.recent.setSpacing(6)
         v.addLayout(self.recent)
         v.addStretch()
+        sc.setWidget(inner)
+        outer.addWidget(sc)
+        from PySide6.QtCore import QTimer
+
+        self.remix_timer = QTimer(self)
+        self.remix_timer.setSingleShot(True)
+        self.remix_timer.setInterval(700)
+        self.remix_timer.timeout.connect(self.remix)
         return c
 
     # ------------------------------------------------------------ data
@@ -286,6 +353,11 @@ class VoiceoverCreator(QWidget):
         self.fill_songs()
         self.fill_recent()
         self.count()
+        if self.sess is None:     # reopen the latest lane session
+            root = Path(self.w.s.output_dir) / "Voiceovers"
+            latest = sorted(root.glob("*/session.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:1]
+            if latest:
+                self.load_session(latest[0].parent)
 
     def fill_voices(self):
         from . import tts
@@ -298,7 +370,8 @@ class VoiceoverCreator(QWidget):
         except Exception:
             vs = []
         for x in vs:
-            tag = {"my": "your voice", "cb": "expressive", "az": "Azure", "el": "ElevenLabs"}.get(x.engine, "studio")
+            tag = {"my": "your voice", "cb": "expressive", "az": "Azure", "el": "ElevenLabs", "hd": "HD"}.get(
+                x.engine, "studio")
             self.voice.addItem(f"{x.name} · {x.gender} · {tag}", x.id)
         if cur:
             i = self.voice.findData(cur)
@@ -306,6 +379,7 @@ class VoiceoverCreator(QWidget):
                 self.voice.setCurrentIndex(i)
         if not vs:
             self.voice.addItem("No voices for this language yet — download a voice pack in Voice Studio", "")
+        self.paint_hd()
 
     def fill_styles(self):
         from .voiceover import styles
@@ -313,6 +387,7 @@ class VoiceoverCreator(QWidget):
         while self.style_grid.count():
             it = self.style_grid.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         self.style_group = QButtonGroup(self)
         cur = getattr(self, "style_name", "Warm narrator")
@@ -348,6 +423,7 @@ class VoiceoverCreator(QWidget):
         while self.recent.count():
             it = self.recent.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         items = creator(Path(self.w.s.output_dir))[:5]
         from .gui_shell import ItemRow
@@ -418,7 +494,8 @@ class VoiceoverCreator(QWidget):
                       lang=self.lang.currentData(), voice=self.voice.currentData(),
                       voice_name=self.voice.currentText().split(" · ")[0], style=self.style_name,
                       pace=self.pace.value() / 100, music="file" if mfile else "generate", music_file=mfile,
-                      mood=self.mood.currentData() or "", music_level=float(self.level.value()))
+                      mood=self.mood.currentData() or "", music_level=float(self.level.value()),
+                      beats=self.beats.currentData() or "", sfx=self.sfx.currentData() or "")
         out = self.w.s.output_dir
         from . import qt_workers
         from .gui_shell import track
@@ -426,8 +503,8 @@ class VoiceoverCreator(QWidget):
         self.go.setEnabled(False)
         self.bar.setVisible(True)
         self.worker = _Job(lambda p: create(req, out, p))
-        self.worker.progress.connect(self.on_progress)
-        self.worker.done.connect(self.on_done)
+        qt_workers.connect_main(self.worker.progress, self.on_progress)
+        qt_workers.connect_main(self.worker.done, self.on_done)
         track(self.w, self.worker, f"Voiceover: {req.title}")
         self.thread = qt_workers.start(self.worker, self.worker.run, [self.worker.done])
 
@@ -444,9 +521,364 @@ class VoiceoverCreator(QWidget):
             return
         secs = float(res.get("duration") or 0)
         self.out_voice.set({"MP3": res.get("voice_mp3", ""), "WAV": res.get("voice_wav", "")}, secs, res.get("style", ""))
-        self.out_music.set({"MP3": res.get("music_mp3", ""), "WAV": res.get("music_wav", "")}, secs + 7,
-                           "music follows the voice")
+        self.out_music.set({"MP3": res.get("music_mp3", ""), "WAV": res.get("music_wav", "")}, secs + 3,
+                           "every lane mixed")
+        self.load_session(Path(res["folder"]))
         self.status.setText("Ready — play either version below, or download it.")
         self.fill_recent()
         self.log.emit(f"Voiceover ready: {res.get('folder')}")
         self.out_music.on_play()
+
+    # ------------------------------------------------------------ 3.8: lanes
+    def _bg(self, fn, then, title: str = ""):
+        """Run fn(progress) off the UI thread, then then(result) on it."""
+        if getattr(self, "lthread", None) and self.lthread.isRunning():
+            self.status.setText("Still working on the last change…")
+            return
+        from .gui_shell import track
+
+        self.bar.setVisible(True)
+        self.lworker = _Job(fn)
+        qt_workers.connect_main(self.lworker.progress, self.on_progress)
+
+        def done(res, err):
+            self.bar.setVisible(False)
+            if err:
+                self.status.setText(err)
+                QMessageBox.warning(self, "Voiceover", err)
+                return
+            then(res)
+        qt_workers.connect_main(self.lworker.done, done)
+        if title:
+            track(self.w, self.lworker, title)
+        self.lthread = qt_workers.start(self.lworker, self.lworker.run, [self.lworker.done])
+
+    def load_session(self, folder: Path):
+        from .mixer import Session
+
+        try:
+            self.sess = Session.load(folder)
+        except (OSError, ValueError, TypeError):
+            self.sess = None
+        self.paint_lanes()
+
+    def paint_lanes(self):
+        while self.lanes_box.count():
+            it = self.lanes_box.takeAt(0)
+            w = it.widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+            elif it.layout():
+                while it.layout().count():
+                    x = it.layout().takeAt(0)
+                    if x.widget():
+                        x.widget().hide()
+                        x.widget().deleteLater()
+        s = self.sess
+        self.zip_btn.setEnabled(bool(s and s.lanes))
+        self.remix_btn.setEnabled(bool(s and s.lanes))
+        if not s:
+            self.lanes_box.addWidget(_label("After you create a voiceover, its lanes appear here: Voice, Music, "
+                                            "Beats and SFX — each with its own level, mute and replace.", "hint",
+                                            wrap=True))
+            return
+        for i, ln in enumerate(s.lanes):
+            self.lanes_box.addWidget(LaneRow(self, ln, i))
+        missing = [k for k in ("music", "beats", "sfx") if not s.lane(k)]
+        if missing:
+            row = QHBoxLayout()
+            for k in missing:
+                b = QPushButton(f"+  {k.upper() if k == 'sfx' else k.title()}")
+                b.setObjectName("ghost")
+                b.clicked.connect(lambda _=False, k=k, b=b: self.lane_menu(k, b))
+                row.addWidget(b)
+            row.addStretch()
+            self.lanes_box.addLayout(row)
+
+    def lane_menu(self, kind: str, anchor):
+        from PySide6.QtWidgets import QMenu
+
+        from .beats import PACKS, STYLES
+        from .beds import MOODS
+        from .voiceover import lane_seconds, make_beats_lane, make_music_lane, make_sfx_lane
+
+        s = self.sess
+        m = QMenu(anchor)
+        if kind == "music":
+            sub = m.addMenu("Compose a new bed")
+            for mood in MOODS:
+                sub.addAction(mood, lambda mood=mood: self._bg(
+                    lambda p: make_music_lane(s, mood, lane_seconds(s), seed=_seed()), self.lane_changed))
+            m.addAction("Use a music file…", lambda: self.lane_file("music"))
+            songs = m.addMenu("From my songs")
+            for i in range(self.songs.count()):
+                f = self.songs.itemData(i)
+                if f:
+                    songs.addAction(self.songs.itemText(i), lambda f=f, t=self.songs.itemText(i): (
+                        s.set_lane("music", f, "Song · " + t), self.lane_changed()))
+        elif kind == "beats":
+            sub = m.addMenu("Style")
+            for k, st in STYLES.items():
+                sub.addAction(f"{k} · {st['bpm']} BPM", lambda k=k: self._bg(
+                    lambda p: make_beats_lane(s, k, lane_seconds(s), seed=_seed()), self.lane_changed))
+            m.addAction("Use a beat / loop file…", lambda: self.lane_file("beats"))
+        elif kind == "sfx":
+            sub = m.addMenu("Effects pack (placed around the voice)")
+            for k in PACKS:
+                sub.addAction(k, lambda k=k: self._bg(lambda p: make_sfx_lane(s, k), self.lane_changed))
+            m.addAction("Use an SFX file…", lambda: self.lane_file("sfx"))
+        elif kind == "voice":
+            m.addAction("Use a recording instead…", lambda: self.lane_file("voice"))
+        ln = s.lane(kind) if s else None
+        if ln:
+            m.addSeparator()
+            m.addAction("Start 0.5 s later", lambda: self.nudge(kind, 0.5))
+            m.addAction("Start 0.5 s earlier", lambda: self.nudge(kind, -0.5))
+            if kind != "voice":
+                a = m.addAction("Dip under the voice")
+                a.setCheckable(True)
+                a.setChecked(ln.duck)
+                a.toggled.connect(lambda on: (setattr(ln, "duck", on), self.lane_changed()))
+                m.addAction("Remove this lane", lambda: (s.remove(kind), self.lane_changed()))
+        m.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def lane_file(self, kind: str):
+        p, _ = QFileDialog.getOpenFileName(self, f"File for the {kind} lane", str(Path.home()),
+                                           "Audio or video (*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.mp4 *.mov)")
+        if p:
+            self.set_lane_file(kind, p)
+
+    def set_lane_file(self, kind: str, path: str):
+        """Put any file into a lane (also used by Extract Audio). Creates a session when there is none."""
+        if not self.sess:
+            from datetime import datetime
+
+            from .mixer import Session
+
+            folder = Path(self.w.s.output_dir) / "Voiceovers" / (datetime.now().strftime("%Y%m%d-%H%M%S") + " Lanes")
+            self.sess = Session(str(folder), self.title.text().strip() or "Voiceover")
+            self.sess.save()
+        self.sess.set_lane(kind, path, "File · " + Path(path).name)
+        self.lane_changed()
+
+    def nudge(self, kind: str, dt: float):
+        ln = self.sess.lane(kind)
+        ln.offset = round(ln.offset + dt, 2)
+        self.lane_changed()
+
+    def lane_changed(self, *_):
+        if self.sess:
+            self.sess.save()
+        self.paint_lanes()
+        self.remix()
+
+    def schedule_remix(self):
+        self.remix_timer.start()
+
+    def remix(self):
+        from . import mixer
+
+        s = self.sess
+        if not s or not s.lanes:
+            return
+
+        def then(res):
+            if s.lane("voice"):
+                vf = s.lane("voice").file
+                self.out_voice.set({"WAV": vf, "MP3": vf if vf.endswith(".mp3") else
+                                    str(Path(vf).with_suffix(".mp3")) if Path(vf).with_suffix(".mp3").exists() else ""},
+                                   res["duration"] - s.tail)
+            self.out_music.set({"MP3": res.get("mix_mp3", ""), "WAV": res.get("mix_wav", "")}, res["duration"],
+                               " · ".join(mixer.LABEL[x.kind] for x in s.lanes if not x.mute))
+            self.status.setText("Remixed — play the full mix, or download it.")
+        self._bg(lambda p: mixer.render(s, p), then)
+
+    def save_stems(self):
+        from .mixer import stems_zip
+
+        if self.sess:
+            save_copy(self, str(stems_zip(self.sess)))
+
+    # ------------------------------------------------------------ 3.8: HD voices
+    def paint_hd(self):
+        from . import hdvoice
+
+        ok = hdvoice.ready()
+        self.hd_btn.setText("  HD voices ✓" if ok else "  Get HD voices…")
+        self.design_btn.setVisible(hdvoice.engine_available("qwen-design"))
+        self.design_btn.setEnabled(True)
+        self.hd_note.setText("" if ok else "Much more natural, expressive voices — large models that run on this "
+                                           "computer (one-time download).")
+
+    def get_hd(self):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+        from . import hdvoice
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("HD voices")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(_label("HD voices", "h2"))
+        mac = hdvoice.backend() == "mlx"
+        lay.addWidget(_label(
+            "Runs on the Mac's GPU (Apple Silicon). Pick what to download:" if mac else
+            "Runs with PyTorch on this PC — slow on a CPU; a Cloud GPU (Settings) makes long scripts quick. "
+            "Pick what to download:", "hint", wrap=True))
+        from PySide6.QtWidgets import QCheckBox
+
+        about = {"fish": "the most natural and expressive; clones any consented voice; 80+ languages incl. Hindi; "
+                         "understands acting tags like [whisper] [laughing] [excited]",
+                 "qwen-custom": "9 premium voices that take an acting note per line; 10 languages",
+                 "qwen-design": "describe a voice in words and it is created for you",
+                 "qwen-base": "clones a consented voice from a few seconds"}
+        boxes = {}
+        for k, e in hdvoice.ENGINES.items():
+            if not hdvoice.engine_available(k):
+                continue
+            b = QCheckBox(f"{e['label']} — {e['gb']:.1f} GB" + ("  ✓ installed" if hdvoice.model_ready(k) else ""))
+            b.setChecked(k in ("qwen-custom",) or hdvoice.model_ready(k))
+            lay.addWidget(b)
+            lay.addWidget(_label(f"{about[k]} · {e['licence']}", "hint", wrap=True))
+            boxes[k] = b
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Download")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        keys = tuple(k for k, b in boxes.items() if b.isChecked())
+        if not keys:
+            return
+        self._bg(lambda p: hdvoice.install(keys, p), lambda _r: (self.fill_voices(),
+                 self.status.setText("HD voices ready — they are at the top of the voice list.")),
+                 "Downloading HD voices")
+
+    def design_voice(self):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
+
+        from . import hdvoice
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Design a voice")
+        f = QFormLayout(dlg)
+        name = QLineEdit()
+        name.setPlaceholderText("e.g. Brand narrator")
+        desc = QPlainTextEdit()
+        desc.setPlaceholderText("Describe the voice: “A warm, mature Indian-English male voice, low pitch, calm and "
+                                "confident, like a premium car advert, slight smile.”")
+        desc.setFixedHeight(110)
+        gender = QComboBox()
+        gender.addItems(["female", "male"])
+        lang = QComboBox()
+        from .translate import LANG_NAMES
+
+        for code in hdvoice.QWEN_LANGS:
+            lang.addItem(LANG_NAMES.get(code, code), code)
+        f.addRow("Name", name)
+        f.addRow("Description", desc)
+        f.addRow("Gender", gender)
+        f.addRow("Language", lang)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Create voice")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if dlg.exec() != QDialog.Accepted or not desc.toPlainText().strip():
+            return
+        n, d_, g, lg = name.text().strip() or "My designed voice", desc.toPlainText().strip(), gender.currentText(), \
+            lang.currentData()
+
+        def then(dv):
+            self.fill_voices()
+            Media.get().load(str(dv.ref_wav), dv.name, "Designed voice")
+            self.status.setText(f"“{dv.name}” is ready — it is in the voice list (HD).")
+        self._bg(lambda p: hdvoice.design(n, d_, lg, g, p), then, f"Designing voice: {n}")
+
+
+def _seed() -> int:
+    import random
+
+    return random.randint(1, 99999)
+
+
+class LaneRow(QFrame):
+    """One lane: tag · what it is · play solo · mute · level · change ▾ · ⬇ stem."""
+
+    def __init__(self, page, ln, i: int):
+        super().__init__()
+        from .mixer import LABEL
+
+        self.page, self.ln = page, ln
+        self.setObjectName("lane")
+        self.setProperty("muted", "true" if ln.mute else "false")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(12, 9, 12, 9)
+        v.setSpacing(6)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        tag = _label(LABEL.get(ln.kind, ln.kind).upper(), "laneTag")
+        tag.setFixedWidth(46)
+        top.addWidget(tag)
+        src = _label(ln.source or Path(ln.file).name, "hint")
+        src.setToolTip(ln.file)
+        top.addWidget(src, 1)
+        play = QPushButton()
+        play.setObjectName("iconBtn")
+        play.setToolTip("Play this lane alone")
+        play.setIcon(th.icon("headphones", _t()["sub"], 16))
+        play.clicked.connect(self.solo)
+        top.addWidget(play)
+        self.mute = QPushButton()
+        self.mute.setObjectName("iconBtn")
+        self.mute.setCheckable(True)
+        self.mute.setChecked(ln.mute)
+        self.mute.setToolTip("Mute this lane in the mix")
+        self.mute.setIcon(th.icon("speaker" if not ln.mute else "x", _t()["sub"], 16))
+        self.mute.toggled.connect(self.on_mute)
+        top.addWidget(self.mute)
+        ch = QPushButton("Change ▾")
+        ch.setObjectName("link")
+        ch.clicked.connect(lambda: page.lane_menu(ln.kind, ch))
+        top.addWidget(ch)
+        dl = QPushButton("⬇")
+        dl.setObjectName("dl")
+        dl.setToolTip("Download this lane (as it sits in the mix)")
+        dl.clicked.connect(self.save)
+        top.addWidget(dl)
+        v.addLayout(top)
+        row = QHBoxLayout()
+        self.gain = QSlider(Qt.Horizontal)
+        self.gain.setRange(-30, 6)
+        self.gain.setValue(int(round(ln.gain_db)))
+        self.val = _label(self._db(ln.gain_db), "time")
+        self.gain.valueChanged.connect(self.on_gain)
+        row.addWidget(self.gain, 1)
+        row.addWidget(self.val)
+        if ln.offset:
+            row.addWidget(_label(f"{ln.offset:+.1f} s", "hint"))
+        v.addLayout(row)
+
+    @staticmethod
+    def _db(x: float) -> str:
+        return f"{x:+.0f} dB".replace("-", "−")
+
+    def on_gain(self, x: int):
+        self.ln.gain_db = float(x)
+        self.val.setText(self._db(x))
+        self.page.schedule_remix()
+
+    def on_mute(self, on: bool):
+        self.ln.mute = on
+        self.mute.setIcon(th.icon("x" if on else "speaker", _t()["sub"], 16))
+        self.page.schedule_remix()
+
+    def solo(self):
+        stem = Path(self.page.sess.folder) / f"stem — {self.ln.kind}.wav"
+        Media.get().load(str(stem if stem.exists() else self.ln.file), self.ln.kind.title() + " lane",
+                         self.page.sess.title)
+
+    def save(self):
+        stem = Path(self.page.sess.folder) / f"stem — {self.ln.kind}.wav"
+        save_copy(self, str(stem if stem.exists() else self.ln.file))

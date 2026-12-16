@@ -41,6 +41,10 @@ MODELS = {
         ("bartowski/google_gemma-3-4b-it-GGUF", "google_gemma-3-4b-it-Q4_K_M.gguf"),
         ("unsloth/gemma-3-4b-it-GGUF", "gemma-3-4b-it-Q4_K_M.gguf"),
         ("lmstudio-community/gemma-3-4b-it-GGUF", "gemma-3-4b-it-Q4_K_M.gguf")]},
+    "gemma-3-12b": {"label": "Gemma 3 12B — stronger offline lyric writer (7.3 GB)", "size_mb": 7300, "ram_gb": 16,
+                    "files": [("bartowski/google_gemma-3-12b-it-GGUF", "google_gemma-3-12b-it-Q4_K_M.gguf"),
+                              ("unsloth/gemma-3-12b-it-GGUF", "gemma-3-12b-it-Q4_K_M.gguf"),
+                              ("lmstudio-community/gemma-3-12b-it-GGUF", "gemma-3-12b-it-Q4_K_M.gguf")]},
 }
 
 

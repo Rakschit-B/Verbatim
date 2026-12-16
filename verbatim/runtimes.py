@@ -47,6 +47,16 @@ RUNTIMES = {
                         "einops", "vector_quantize_pytorch"],
               "source": ("https://github.com/ace-step/ACE-Step-1.5/archive/{commit}.zip",
                          "ca1e85fe9430179831e6bc6be790c332190a3866")},
+    # 3.8 HD voices: Fish Audio S2 Pro + Qwen3-TTS (MLX on Apple Silicon, PyTorch elsewhere)
+    "hdvoice": ({"label": "HD voices — Fish Audio S2 Pro and Qwen3-TTS on the Mac GPU (MLX)",
+                 "size_mb": 600,
+                 "packages": ["mlx-audio==0.6.12", "soundfile", "numpy<2.4"],
+                 "check": ["mlx_audio", "mlx.core", "soundfile"]}
+                if IS_MAC and platform.machine() == "arm64" else
+                {"label": "HD voices — Qwen3-TTS (PyTorch)",
+                 "size_mb": 1500,
+                 "packages": _TORCH + ["qwen-tts==0.1.1", "soundfile", "numpy<2.4"],
+                 "check": ["torch", "qwen_tts", "soundfile"]}),
 }
 
 

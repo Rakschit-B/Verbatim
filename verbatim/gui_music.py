@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QProgressBar, QPushButton, QScrollArea, QSlider, QSpinBox, QToolButton, QVBoxLayout,
                                QWidget)
 
+from . import qt_workers
 from . import music_studio as ms
 from . import ui_theme as th
 from .gui_player import Cover, Media, fmt, save_copy
@@ -87,14 +88,25 @@ class SectionCard(QFrame):
         rm.clicked.connect(lambda: self.removed.emit(self))
         top.addWidget(rm)
         v.addLayout(top)
-        self.text = QPlainTextEdit("\n".join(part.lines))
-        self.text.setPlaceholderText("Lines for this section…")
+        from .lyrics import MARK
+
+        self.text = QPlainTextEdit("\n".join((MARK[part.voice_of(i)] + " " if part.voice_of(i) else "") + ln
+                                             for i, ln in enumerate(part.lines)))
+        self.text.setPlaceholderText("Lines for this section… In a duet, start a line with (M), (F) or (Both)")
         self.text.setFixedHeight(78)
         v.addWidget(self.text)
 
     def part(self) -> Part:
-        return Part(self.section.currentText(), self.singer.currentData(),
-                    [ln.strip() for ln in self.text.toPlainText().splitlines() if ln.strip()])
+        from .lyrics import split_mark
+
+        lines, voices = [], []
+        for raw in self.text.toPlainText().splitlines():
+            mark, ln = split_mark(raw.strip())
+            if ln.strip():
+                lines.append(ln.strip())
+                voices.append(mark)
+        return Part(self.section.currentText(), self.singer.currentData(), lines,
+                    voices if any(voices) else [])
 
 
 class LyricsDialog(QDialog):
@@ -121,10 +133,16 @@ class LyricsDialog(QDialog):
         row.addWidget(self.lang, 1)
         row.addWidget(_label("Writer", "sub"))
         self.engine = QComboBox()
-        self.engine.addItem("Offline — Gemma 3 on this computer", "offline")
-        self.engine.addItem("Online — Claude (best craft)", "claude")
+        self.engine.addItem("Online — Claude (best craft, drafts then polishes)", "claude")
+        self.engine.addItem("Offline — Gemma 3 12B (better, 7 GB, 16 GB RAM)", "offline-12b")
+        self.engine.addItem("Offline — Gemma 3 4B (fast, 2.5 GB)", "offline")
         row.addWidget(self.engine, 1)
         v.addLayout(row)
+        from PySide6.QtWidgets import QCheckBox
+
+        self.duet = QCheckBox("Write it as a duet — a conversation between a male and a female singer "
+                              "(call and response, the hook sung together)")
+        v.addWidget(self.duet)
         v.addWidget(_label("Sections and singers follow your song sheet: " +
                            " · ".join(f"{s} ({SINGERS[g][0].split(' ·')[0]})" for s, g in plan), "hint", wrap=True))
         self.style = style
@@ -268,6 +286,32 @@ class MusicStudio(QWidget):
         self.use_taste = QCheckBox("Add what I usually like")
         self.use_taste.setChecked(True)
         v.addWidget(self.use_taste)
+        rrow = QHBoxLayout()
+        rrow.addWidget(_label("REFERENCE TRACK", "kicker"))
+        rrow.addStretch()
+        self.ref_btn = QPushButton("  Upload a song to sound like…")
+        self.ref_btn.setObjectName("ghost")
+        self.ref_btn.setIcon(th.icon("upload", _t()["ink"], 16))
+        self.ref_btn.clicked.connect(self.choose_reference)
+        rrow.addWidget(self.ref_btn)
+        v.addLayout(rrow)
+        self.ref_path = ""
+        self.ref_info = _label("Optional — give VERBATIM a song and it matches its sound, beat and style of singing.",
+                               "hint", wrap=True)
+        v.addWidget(self.ref_info)
+        frow = QHBoxLayout()
+        self.ref_follow = QComboBox()
+        self.ref_follow.addItem("Match its sound and singing style", "style")
+        self.ref_follow.addItem("Also follow its groove and structure (closer)", "close")
+        frow.addWidget(self.ref_follow, 1)
+        self.ref_clear = QPushButton("Remove")
+        self.ref_clear.setObjectName("link")
+        self.ref_clear.clicked.connect(lambda: self.set_reference(""))
+        frow.addWidget(self.ref_clear)
+        self.ref_row = QWidget()
+        self.ref_row.setLayout(frow)
+        self.ref_row.setVisible(False)
+        v.addWidget(self.ref_row)
         lrow = QHBoxLayout()
         lrow.addWidget(_label("LYRICS & SINGERS", "kicker"))
         lrow.addStretch()
@@ -460,6 +504,11 @@ class MusicStudio(QWidget):
         if dlg.exec() != QDialog.Accepted or not dlg.brief.toPlainText().strip():
             return
         brief, lang, engine = dlg.brief.toPlainText().strip(), dlg.lang.currentData(), dlg.engine.currentData()
+        duet = dlg.duet.isChecked()
+        if duet and not any(g == "duet" for _, g in plan):
+            from .lyrics import duet_plan
+
+            plan = duet_plan()
         if engine == "claude":
             from .translate import get_claude_key
 
@@ -483,7 +532,7 @@ class MusicStudio(QWidget):
                 self.title.setText(brief.split(".")[0][:40])
             self.status.setText("Lyrics written — edit any line, change any singer, then Create song.")
 
-        self.run(lambda p: write(brief, lang, plan, mood, engine, p, seed=random.randint(0, 99999)), done,
+        self.run(lambda p: write(brief, lang, plan, mood, engine, p, seed=random.randint(0, 99999), duet=duet), done,
                  "Writing lyrics…")
 
     # ------------------------------------------------------------ taste + inspiration
@@ -558,8 +607,8 @@ class MusicStudio(QWidget):
         from .gui_shell import track
 
         self.worker = _Job(fn)
-        self.worker.progress.connect(self.on_progress)
-        self.worker.done.connect(done)
+        qt_workers.connect_main(self.worker.progress, self.on_progress)
+        qt_workers.connect_main(self.worker.done, done)
         track(self.w, self.worker, text.rstrip("…. ") or "Music")
         self.thread = qt_workers.start(self.worker, self.worker.run, [self.worker.done])
 
@@ -573,6 +622,59 @@ class MusicStudio(QWidget):
         self.bar.setVisible(False)
         self.w.mast.ruler.set_progress(None)
 
+    # ------------------------------------------------------------ 3.8 reference track
+    def choose_reference(self):
+        from PySide6.QtWidgets import QMenu
+
+        from .learning import references
+
+        refs = references()
+        if refs:
+            m = QMenu(self.ref_btn)
+            m.addAction("Upload a song…", self._pick_reference_file)
+            m.addSeparator()
+            for d in refs[:20]:
+                m.addAction(f"{d['name']}  ·  {d.get('summary', '')[:40]}", lambda f=d["file"]: self.set_reference(f))
+            m.exec(self.ref_btn.mapToGlobal(self.ref_btn.rect().bottomLeft()))
+        else:
+            self._pick_reference_file()
+
+    def _pick_reference_file(self):
+        p, _ = QFileDialog.getOpenFileName(self, "A song to sound like", str(Path.home() / "Music"),
+                                           "Audio or video (*.mp3 *.wav *.m4a *.aac *.flac *.ogg *.mp4 *.mov)")
+        if p:
+            self.set_reference(p)
+
+    def set_reference(self, path: str):
+        self.ref_path = path
+        self.ref_row.setVisible(bool(path))
+        if not path:
+            self.ref_info.setText("Optional — give VERBATIM a song and it matches its sound, beat and style of "
+                                  "singing.")
+            return
+        from . import refmusic
+
+        self.ref_info.setText(f"Listening to {Path(path).name}…")
+
+        def done(a, err):
+            self.finish()
+            if err:
+                self.ref_info.setText(f"{Path(path).name} — could not analyse it ({err}); it is still used as the "
+                                      "reference.")
+                return
+            self.ref_analysis = a
+            self.ref_info.setText(f"{Path(path).name}: {refmusic.describe(a)}")
+            if a.get("bpm") and not self.bpm.value():
+                self.bpm.setValue(int(a["bpm"]))
+            if a.get("key"):
+                i = self.key.findData(a["key"])
+                if i >= 0 and not self.key.currentData():
+                    self.key.setCurrentIndex(i)
+            words = [w for w in a.get("words", []) if w.lower() not in self.style.toPlainText().lower()]
+            if words and not self.style.toPlainText().strip():
+                self.style.setPlainText(", ".join(words))
+        self.run(lambda p: refmusic.analyse(path), done, "Listening to the reference…")
+
     def request(self) -> ms.MusicRequest:
         from .taste import enhance
 
@@ -585,12 +687,21 @@ class MusicStudio(QWidget):
             avoid = self.avoid.text().strip()
         sheet = self.sheet()
         inst = self.instrumental.isChecked() or not any(p.lines for p in sheet.parts)
-        return ms.MusicRequest(title=self.title.text().strip() or "Untitled", mode="custom", style=style,
+        ref = self._reference_fields()
+        return ms.MusicRequest(title=self.title.text().strip() or "Untitled", mode=ref.pop("mode", "custom"), style=style,
                                language="instrumental" if inst else sheet.language, bpm=self.bpm.value() or None,
                                key=self.key.currentData() or "", duration=float(self.duration.value()),
                                takes=self.takes.value(), seed=self.seed.value(), exclude=avoid,
                                max_mode=self.max_mode.isChecked(), sheet={} if inst else sheet.as_dict(),
-                               cast=self.cast.isChecked() and not inst, learned=learned)
+                               cast=self.cast.isChecked() and not inst, learned=learned, **ref)
+
+    def _reference_fields(self) -> dict:
+        if not self.ref_path or not Path(self.ref_path).exists():
+            return {}
+        if self.ref_follow.currentData() == "close":
+            return {"mode": "cover", "source_audio": self.ref_path, "reference_audio": self.ref_path,
+                    "cover_strength": 0.3}
+        return {"reference_audio": self.ref_path}
 
     def create(self):
         r = self.request()

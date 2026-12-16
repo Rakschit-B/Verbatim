@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QPushButton, QRadioButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
+from . import qt_workers
 from . import ui_theme as th
 
 LANGS = ["hi", "en", "es", "fr", "de", "pt", "it", "ar", "ja", "zh", "ko", "ru", "bn", "ta", "te", "mr", "gu",
@@ -390,8 +391,8 @@ class VideoStudio(QWidget):
         from .localise import run
 
         self.worker = _Job(lambda p, stop: run(r, settings, p, stop))
-        self.worker.progress.connect(self.on_progress)
-        self.worker.done.connect(self.on_done)
+        qt_workers.connect_main(self.worker.progress, self.on_progress)
+        qt_workers.connect_main(self.worker.done, self.on_done)
         from .gui_shell import track
 
         track(self.w, self.worker, f"Localise {Path(r.video).name}")

@@ -47,7 +47,12 @@ following third-party components, which remain under their own licences; their n
 | YOLO-face 8n weights (YOLOv8-based; ONNX from the FaceFusion assets, downloaded on first use) | face finding for lip-sync | AGPL-3.0 model — **internal use only** |
 | Gemma 3 4B instruct (GGUF, downloaded on first use) | offline lyric writer | Gemma Terms of Use + Prohibited Use Policy |
 | LatentSync 1.6 (ByteDance) — Cloud GPU server only, installed by `cloud/install.sh`, not bundled in the app | lip-sync in Video Localise | Apache-2.0 |
+| TIGER-DnR (JusperLee/TIGER weights; 7 MB int8 ONNX export by audiojs/neural-separate, downloaded on first use) | Extract Audio — dialogue / music / effects | Apache-2.0 weights · MIT export scripts |
+| Fish Audio S2 Pro (MLX conversion by mlx-community, downloaded on first use, optional) | HD voices on Apple Silicon | Fish Audio Research Licence — **internal, non-commercial use only** |
+| Qwen3-TTS 1.7B CustomVoice / VoiceDesign / Base (Alibaba Qwen; MLX conversions on Mac) — downloaded on first use, optional | HD voices, voice design | Apache-2.0 |
+| mlx-audio (Blaizzy) · qwen-tts (Qwen) — installed into the HD voice runtime on first use | HD voice engines | MIT · Apache-2.0 |
+| Gemma 3 12B instruct (GGUF, downloaded on first use, optional) | stronger offline lyric writer | Gemma Terms of Use + Prohibited Use Policy |
 | `tests/data/jfk.flac` (from openai/whisper tests) | test fixture | MIT |
 
-No code from MacWhisper, TurboScribe, Fireflies, Cockatoo or ElevenLabs' proprietary services is included;
+No code from MacWhisper, TurboScribe, Fireflies, Cockatoo, Suno or ElevenLabs' proprietary services is included;
 those products were studied only for publicly documented features and workflows.

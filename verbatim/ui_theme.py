@@ -8,6 +8,8 @@ Brand accent: Infinite Story gradient (violet → magenta → coral). Icons: Pho
 """
 from __future__ import annotations
 
+import sys
+
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QRectF, Qt
@@ -133,13 +135,17 @@ def write_qss_images(folder: Path, t: dict) -> dict:
     return out
 
 
+_FALLBACK = (f'"{UI}", "Mukta", "Segoe UI", sans-serif' if sys.platform.startswith("win")
+             else f'"{UI}", "Mukta", "Helvetica Neue", sans-serif')  # 3.8: no Segoe alias lookups on Mac
+
+
 def stylesheet(t: dict, img: dict) -> str:
     acc = t["accent"]
     g = f"qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {GRAD[0]}, stop:0.55 {GRAD[1]}, stop:1 {GRAD[2]})"
     gh = "qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #6A4BF0, stop:0.55 #C63BEE, stop:1 #F0584A)"
     return f"""
 * {{ outline: 0; }}
-QWidget {{ color:{t['ink']}; font-family:"{UI}", "Mukta", "Helvetica Neue", "Segoe UI", sans-serif; font-size:13px;
+QWidget {{ color:{t['ink']}; font-family:{_FALLBACK}; font-size:13px;
   background:transparent; }}
 QMainWindow, QWidget#root, QWidget#content, QDialog, QDialog#editor, QMessageBox, QFileDialog, QInputDialog {{ background:{t['bg']}; }}
 QWidget#sidebar {{ background:{t['side']}; border-right:1px solid {t['border']}; }}
@@ -220,6 +226,15 @@ QPushButton#start {{ border:0; border-radius:14px; color:white; background:{g}; 
 QPushButton#start:hover {{ background:{gh}; }}
 QPushButton#start:disabled {{ background:{t['track']}; color:{t['muted']}; }}
 QPushButton#stop {{ border-radius:12px; padding:10px; font-weight:600; background:transparent; border:1px solid {t['border']}; }}
+QPushButton#dropZone {{ background:{t['card2']}; border:1.5px dashed {t['border']}; border-radius:14px;
+  font-size:14px; font-weight:600; color:{t['sub']}; padding:10px; }}
+QPushButton#dropZone:hover {{ border-color:{acc}; color:{t['ink']}; }}
+QPushButton#listRow {{ background:transparent; border:0; border-radius:8px; text-align:left; padding:7px 10px;
+  color:{t['ink']}; }}
+QPushButton#listRow:hover {{ background:{t['hover']}; }}
+QFrame#lane {{ background:{t['card2']}; border:1px solid {t['border']}; border-radius:12px; }}
+QFrame#lane[muted="true"] {{ background:{t['card']}; }}
+QLabel#laneTag {{ font-size:11px; font-weight:800; letter-spacing:1px; color:{acc}; }}
 QPushButton#seg {{ background:transparent; border:0; border-radius:9px; padding:7px 10px; color:{t['sub']}; font-weight:600; }}
 QPushButton#seg:checked {{ background:{t['card']}; color:{t['ink']}; border:1px solid {t['border']}; }}
 QFrame#segBar {{ background:{t['seg']}; border-radius:12px; }}

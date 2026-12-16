@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QC
                                QScrollArea, QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
 
+from . import qt_workers
 from . import __version__
 from . import ui_theme as th
 from .audio import MEDIA_EXTENSIONS
@@ -508,7 +509,7 @@ class Window(QMainWindow):
         from .gui_shell import JobCenter
 
         self.jobs = JobCenter()
-        self.jobs.finished.connect(lambda: QTimer.singleShot(300, self._job_finished))
+        self.jobs.finished.connect(self._job_finished_soon)
 
         root = QWidget()
         root.setObjectName("root")
@@ -573,6 +574,16 @@ class Window(QMainWindow):
         self.film = FeatureFilm(self)                    # 12
         self.film.log.connect(self.say)
         self.pages.addWidget(self.film)
+        from .gui_extract import ExtractAudio
+
+        self.extract = ExtractAudio(self)                # 13
+        self.extract.log.connect(self.say)
+        self.pages.addWidget(self.extract)
+        from .gui_learn import LearningPage
+
+        self.learn = LearningPage(self)                  # 14
+        self.learn.log.connect(self.say)
+        self.pages.addWidget(self.learn)
         body.addWidget(self.pages, 1)
         body.addWidget(self.right)
         outer.addLayout(body, 1)
@@ -684,6 +695,8 @@ class Window(QMainWindow):
         "music": ("Music", "Write it, cast the singers, own the song."),
         "video": ("Video Localise", "One video in, every language out — subtitles and original music kept."),
         "film": ("Feature Film", "Dub a film in each actor's own voice, on the exact timeline, lip-synced."),
+        "extract": ("Extract Audio", "Any video in — the sound track, dialogue, music and effects out, lane by lane."),
+        "learn": ("Learning", "Teach VERBATIM with the voiceovers, songs, styles and lyrics you love."),
         "library": ("Library", "Everything you made — play it, download it."),
         "activity": ("Activity", "The full audit trail of this session."),
         "settings": ("Settings", "Engines, models, cloud GPU, updates and appearance."),
@@ -709,7 +722,8 @@ class Window(QMainWindow):
         for b in self.nav_group.buttons():
             b.setChecked(False)
         self.nav_group.setExclusive(True)
-        idx = {"voice": 6, "music": 7, "video": 8, "home": 9, "library": 10, "voiceover": 11, "film": 12}[key]
+        idx = {"voice": 6, "music": 7, "video": 8, "home": 9, "library": 10, "voiceover": 11, "film": 12,
+               "extract": 13, "learn": 14}[key]
         if key == "voice":
             self.voice.refresh_sources()
         elif key == "music":
@@ -725,8 +739,15 @@ class Window(QMainWindow):
             self.vo.refresh()
         elif key == "film":
             self.film.refresh()
+        elif key == "extract":
+            self.extract.refresh()
+        elif key == "learn":
+            self.learn.refresh()
         self.pages.setCurrentIndex(idx)
         self.set_masthead(key)
+
+    def _job_finished_soon(self):
+        QTimer.singleShot(300, qt_workers.main_thread(self._job_finished))
 
     def _job_finished(self):
         if self.page_key == "library":
@@ -1176,6 +1197,8 @@ class Window(QMainWindow):
         a.setEnabled(bool(folder))
         m.addAction("Show original file", lambda: open_path(r.path.parent))
         m.addSeparator()
+        m.addAction("Extract audio (dialogue / music / effects)…", lambda: (self.go("extract"),
+                                                                           self.extract.set_source(str(r.path))))
         a = m.addAction("Transcribe again", lambda: self.requeue(r))
         a.setEnabled(not self.running and r.state in ("ready", "failed", "stopped"))
         a = m.addAction("Remove from list", lambda: self.remove_rows([r]))
@@ -1928,6 +1951,21 @@ class Window(QMainWindow):
         row.addWidget(b)
         row.addStretch()
         iv.addLayout(row)
+        row = QHBoxLayout()
+        b = QPushButton("  Install an update from a file…")
+        ICONS.set(b, "download", "ink", 15)
+        b.setToolTip("Choose a VERBATIM .dmg / Setup.exe you already have — checked against SHA256SUMS.txt if it is "
+                     "beside it")
+        b.clicked.connect(self.install_from_file)
+        row.addWidget(b)
+        b = QPushButton("  Publish a new version to GitHub…")
+        ICONS.set(b, "upload", "ink", 15)
+        b.setToolTip("Upload a build folder (DMG, EXE, latest.json) as a GitHub release — every installed VERBATIM "
+                     "then offers it")
+        b.clicked.connect(self.publish_release)
+        row.addWidget(b)
+        row.addStretch()
+        iv.addLayout(row)
         self.auto_upd = QCheckBox("Check GitHub for app and model updates every day (you are always asked "
                                   "before anything installs)")
         self.auto_upd.setChecked(self.s.auto_check_updates)
@@ -2295,9 +2333,9 @@ class Window(QMainWindow):
         from . import qt_workers
 
         self.worker = BatchWorker([r.path for r in todo], s)
-        self.worker.status.connect(self.on_status)
-        self.worker.result.connect(self.on_result)
-        self.worker.finished.connect(self.on_finished)
+        qt_workers.connect_main(self.worker.status, self.on_status)
+        qt_workers.connect_main(self.worker.result, self.on_result)
+        qt_workers.connect_main(self.worker.finished, self.on_finished)
         self.batch_job = self.jobs.add(f"Transcribing {len(todo)} file(s)", "transcribe")
         self.thread = qt_workers.start(self.worker, self.worker.run, [self.worker.finished])
 
@@ -2441,9 +2479,9 @@ class Window(QMainWindow):
         from . import qt_workers
 
         self.uworker = UpdateWorker(self.s.update_manifest_url)
-        self.uworker.status.connect(self.on_update_status)
-        self.uworker.models_found.connect(self.on_models_found)
-        self.uworker.finished.connect(self.on_update_check_done)
+        qt_workers.connect_main(self.uworker.status, self.on_update_status)
+        qt_workers.connect_main(self.uworker.models_found, self.on_models_found)
+        qt_workers.connect_main(self.uworker.finished, self.on_update_check_done)
         self._manual_check = manual
         self.uthread = qt_workers.start(self.uworker, self.uworker.run, [self.uworker.finished])
 
@@ -2510,9 +2548,93 @@ class Window(QMainWindow):
         from . import qt_workers
 
         self.iworker = InstallWorker(info)
-        self.iworker.progress.connect(self.idlg.setValue)
-        self.iworker.done.connect(self.on_install_done)
+        qt_workers.connect_main(self.iworker.progress, self.idlg.setValue)
+        qt_workers.connect_main(self.iworker.done, self.on_install_done)
         self.ithread = qt_workers.start(self.iworker, self.iworker.run, [self.iworker.done])
+
+    def install_from_file(self):
+        if self.running:
+            QMessageBox.information(self, "Busy", "Install the update after the current batch finishes.")
+            return
+        filt = "VERBATIM installer (*.dmg)" if sys.platform == "darwin" else "VERBATIM installer (*.exe)"
+        p, _ = QFileDialog.getOpenFileName(self, "VERBATIM update file", str(Path.home() / "Downloads"), filt)
+        if not p:
+            return
+        if QMessageBox.question(self, "Install update", f"Install {Path(p).name}? VERBATIM will close and reopen; "
+                                "your settings, projects, voices and transcripts are kept.") != QMessageBox.Yes:
+            return
+        from .publish import install_from_file
+
+        try:
+            msg = install_from_file(p)
+        except Exception as exc:
+            QMessageBox.warning(self, "Update", str(exc))
+            return
+        QMessageBox.information(self, "Updating", msg)
+        QApplication.quit()
+
+    def publish_release(self):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
+
+        from . import publish
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Publish a new version")
+        f = QFormLayout(dlg)
+        f.addRow(label("Choose the build folder (with the DMG, the Setup.exe and latest.json). VERBATIM checks every "
+                       "file, creates the GitHub release and uploads them. Installed copies then offer the update.",
+                       "hint", wrap=True))
+        folder = QLineEdit()
+        pick = QPushButton("Choose…")
+        pick.clicked.connect(lambda: folder.setText(QFileDialog.getExistingDirectory(dlg, "Build folder",
+                                                                                     str(Path.home() / "Desktop"))
+                                                    or folder.text()))
+        fr = QHBoxLayout()
+        fr.addWidget(folder, 1)
+        fr.addWidget(pick)
+        f.addRow("Build folder", fr)
+        repo = QLineEdit(publish.DEFAULT_REPO)
+        f.addRow("Repository", repo)
+        tok = QLineEdit()
+        tok.setEchoMode(QLineEdit.Password)
+        tok.setPlaceholderText("saved in your keychain" if publish.get_token() else
+                               "GitHub fine-grained token — Contents: Read and write")
+        f.addRow("GitHub token", tok)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Check and publish")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if dlg.exec() != QDialog.Accepted or not folder.text().strip():
+            return
+        if tok.text().strip():
+            publish.set_token(tok.text().strip())
+        try:
+            info = publish.inspect(folder.text().strip())
+        except Exception as exc:
+            QMessageBox.warning(self, "Publish", str(exc))
+            return
+        names = "\n".join(f"  {p.name}  ({p.stat().st_size / 1e6:.0f} MB)" for p in info["files"])
+        if QMessageBox.question(self, "Publish", f"Publish VERBATIM {info['version']} to {repo.text().strip()} as "
+                                f"release v{info['version']}?\n\n{names}\n\nEvery file matched its checksum. "
+                                "This makes it the latest release — installed copies will offer it.") != \
+                QMessageBox.Yes:
+            return
+        from .gui_shell import track
+        from .gui_voiceover import _Job
+
+        r_, d_ = repo.text().strip(), folder.text().strip()
+        self.pworker = _Job(lambda p: publish.publish(d_, "", r_, p))
+
+        def done(url, err):
+            if err:
+                QMessageBox.warning(self, "Publish", err)
+                return
+            self.say(f"Published VERBATIM {info['version']}: {url}")
+            QMessageBox.information(self, "Published", f"VERBATIM {info['version']} is live:\n{url}")
+        qt_workers.connect_main(self.pworker.done, done)
+        track(self, self.pworker, f"Publishing VERBATIM {info['version']}", "download")
+        self.pthread = qt_workers.start(self.pworker, self.pworker.run, [self.pworker.done])
 
     def on_install_done(self, ok: bool, msg: str):  # slot
         self.idlg.close()
@@ -2574,11 +2696,11 @@ class Window(QMainWindow):
                                     "background; progress shows at the bottom of the window.")
             return
         self.mworker = ModelWorker(jobs)
-        self.mworker.progress.connect(self.on_model_progress)
-        self.mworker.done.connect(self.on_models_done)
+        qt_workers.connect_main(self.mworker.progress, self.on_model_progress)
+        qt_workers.connect_main(self.mworker.done, self.on_models_done)
         mj = self.jobs.add(f"Downloading {len(jobs)} model(s)", "download")
-        self.mworker.fraction.connect(mj.progress)
-        self.mworker.done.connect(lambda names: mj.done(msg=f"Ready: {names}"[:120]))
+        qt_workers.connect_main(self.mworker.fraction, mj.progress)
+        qt_workers.connect_main(self.mworker.done, lambda names: mj.done(msg=f"Ready: {names}"[:120]))
         self.mthread = qt_workers.start(self.mworker, self.mworker.run, [self.mworker.done])
 
     def on_model_progress(self, m: str):
@@ -2597,6 +2719,7 @@ def _app():
     app.setApplicationName("VERBATIM")
     app.setOrganizationName("Infinite Story")
     app.setStyle("Fusion")
+    qt_workers.init()
     fams = th.load_fonts(asset("fonts"))
     f = app.font()
     if th.UI in fams:

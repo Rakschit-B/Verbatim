@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QRadioButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
+from . import qt_workers
 from . import ui_theme as th
 from .gui_player import Media, fmt, save_copy
 from .gui_video import LANGS, FilmCard
@@ -397,8 +398,8 @@ class FeatureFilm(QWidget):
         self.bar.setVisible(True)
         self.status.setText(text)
         self.worker = _Job(fn)
-        self.worker.progress.connect(self.on_progress)
-        self.worker.done.connect(done)
+        qt_workers.connect_main(self.worker.progress, self.on_progress)
+        qt_workers.connect_main(self.worker.done, done)
         track(self.w, self.worker, text.rstrip("…. "))
         self.thread = qt_workers.start(self.worker, self.worker.run, [self.worker.done])
 

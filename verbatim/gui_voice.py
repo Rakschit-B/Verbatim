@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget, QTableWidget,
                                QTableWidgetItem, QToolButton, QVBoxLayout, QWidget)
 
+from . import qt_workers
 from .translate import CLAUDE_MODELS, LANG_NAMES
 from .tts import voices_for as _voices_for
 
@@ -683,8 +684,8 @@ class VoiceStudio(QWidget):
         from . import qt_workers
 
         self.worker = Job(fn)
-        self.worker.progress.connect(self.on_progress)
-        self.worker.done.connect(done_cb)
+        qt_workers.connect_main(self.worker.progress, self.on_progress)
+        qt_workers.connect_main(self.worker.done, done_cb)
         from .gui_shell import track
 
         track(self.w, self.worker, start_text.rstrip("…. ") or "Voice Studio")

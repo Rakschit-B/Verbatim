@@ -23,6 +23,8 @@ and the voice consent register. Details: [docs/PHASE3.md](docs/PHASE3.md).
 
 **New in 3.5:** Music Studio (module 03 — ACE-Step 1.5: songs, instrumentals, covers, repaint, extend, stems, 299-style prompt library, score-to-voiceover), OmniVoice and OpenVoice V2 voice engines, voice changer (re-voice a recording), voice finishing presets and pitch/modulation controls, per-line re-takes, measured voice scorecard.
 
+**New in 3.8:** Extract Audio (dialogue, music and effects from any video), Voiceover lanes (voice / music / beats / SFX, each replaceable), HD voices (Fish Audio S2 Pro, Qwen3-TTS, voice design), music from a reference track, duet lyrics with call and response, a Learning library, and install/publish updates from Settings. Fixes the crash that stopped video transcription. See docs/VERBATIM-3.8.md.
+
 **New in 3.4:** emotional, directed voiceovers (Chatterbox expressive voices, performance direction per line), Voice Lab (your own voice from any recording, music removed automatically), music beds that follow the voice, voiceovers from a written script, optional ElevenLabs and Azure voices, GitHub updates panel, bundled offline voices and translation engine. See docs/VOICE-3.4.md. © 2026 Infinite Story LLP — proprietary, see LICENSE.
 
 **New in 3.3:** Supertonic 3 voices (10 natural voices × 31 languages), offline TranslateGemma translation

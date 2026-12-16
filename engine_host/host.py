@@ -201,6 +201,12 @@ def op_lipsync(req: dict, rid):
     return {"out": req["out"], "elapsed": time.time() - t0}
 
 
+def op_hd_tts(req: dict, rid):
+    from engines_hdvoice import speak
+
+    return speak(req, lambda f, m: send({"id": rid, "progress": f, "message": m}))
+
+
 def op_ping(req: dict, rid):
     info = {"python": sys.version.split()[0], "pid": os.getpid()}
     try:
@@ -213,7 +219,8 @@ def op_ping(req: dict, rid):
 
 
 OPS = {"ping": op_ping, "omnivoice": op_omnivoice, "openvoice_convert": op_openvoice_convert,
-       "utmos": op_utmos, "emotion": op_emotion, "music": op_music, "lipsync": op_lipsync}
+       "utmos": op_utmos, "emotion": op_emotion, "music": op_music, "lipsync": op_lipsync,
+       "hd_tts": op_hd_tts}
 
 
 def main():
