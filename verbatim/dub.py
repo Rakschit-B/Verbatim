@@ -74,6 +74,8 @@ class VoiceJob:
     fx_preset: str = ""                            # voice finishing preset (fx.PRESETS)
     sequential: bool = False                       # script voiceover: lines follow each other (no video timing)
     paragraph_ends: list = field(default_factory=list)   # script jobs: line indexes that end a paragraph
+    natural: float = 0.7                           # 3.10 natural delivery: phrase pauses + intonation (0 = off)
+    breaths: bool = True                           # 3.10 soft breaths before longer pauses
     duration: float = 0.0
     created: str = ""
     updated: str = ""
@@ -123,7 +125,7 @@ def new_job(source_json: str | Path, tgt_lang: str) -> VoiceJob:
     t = Transcript.from_dict(payload["transcript"])
     job = VoiceJob(str(source_json), payload.get("source_path", ""), t.language if t.language not in ("unknown", "auto") else "en",
                    tgt_lang, duration=float(payload.get("info", {}).get("duration", 0) or 0),
-                   created=datetime.now().isoformat(timespec="seconds"))
+                   created=datetime.now().isoformat(timespec="seconds"), natural=0.35, breaths=False)
     existing = job.path
     if existing.exists():  # reopen previous work on the same language
         return VoiceJob.load(existing)
@@ -369,8 +371,12 @@ def _speak_cached(job: VoiceJob, synth, ln: Line, sid, speed: float, dirn: dict)
     and a re-take (ln.take + 1) gives a fresh performance of one line."""
     import hashlib
 
+    nat = float(getattr(job, "natural", 0.0) or 0.0)
+    if job.clone_engine == "elevenlabs" and str(sid).startswith("my:"):
+        nat = 0.0                                  # ElevenLabs v3 already performs pauses and intonation
     key = json.dumps([ln.text, job.tgt_lang, str(sid), round(float(speed), 3), dirn, job.quality, job.clone_engine,
-                      job.eleven_model, ln.take], ensure_ascii=False, sort_keys=True)
+                      job.eleven_model, ln.take] + ([round(nat, 2), bool(job.breaths)] if nat else []),
+                     ensure_ascii=False, sort_keys=True)
     h = hashlib.sha1(key.encode()).hexdigest()[:16]
     cache = job.path.parent / ".takes" / job.stem
     f = cache / f"{h}.npy"
@@ -383,7 +389,13 @@ def _speak_cached(job: VoiceJob, synth, ln: Line, sid, speed: float, dirn: dict)
     if ln.take and old is not None:
         synth.seed = int(old) + 1000 * ln.take
     try:
-        a = synth.speak(ln.text, job.tgt_lang, sid, speed, dirn)
+        if nat > 0:
+            from .humanize import assemble
+
+            a = assemble(lambda t, sp: synth.speak(t, job.tgt_lang, sid, sp, dirn), ln.text, speed,
+                         dirn.get("emotion", ""), nat, bool(job.breaths), trim=_trim)
+        else:
+            a = synth.speak(ln.text, job.tgt_lang, sid, speed, dirn)
     finally:
         if ln.take and old is not None:
             synth.seed = old

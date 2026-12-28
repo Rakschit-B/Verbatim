@@ -159,6 +159,8 @@ class Request:
     beats_bpm: float = 0.0
     sfx: str = ""                        # an SFX pack from beats.PACKS ("" = no SFX lane)
     cast: dict = field(default_factory=dict)   # 3.9 dialogue: speaker name -> voice id (or "char:<id>")
+    natural: float = 0.7                 # 3.10 natural delivery: pauses, rise-and-fall (0 = off, 1 = most)
+    breaths: bool = True                 # 3.10 soft breaths between thoughts
 
 
 def library_path(output_dir) -> Path:
@@ -224,6 +226,7 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     job.speed = float(np.clip(st.speed * req.pace, 0.75, 1.3))
     job.fx_preset = st.fx
     job.quality = req.quality
+    job.natural, job.breaths = float(req.natural), bool(req.breaths)
     for ln in job.lines:                          # the style is the baseline; the text adds the colour
         ln.emotion, ln.intensity = st.emotion, st.intensity
     try:

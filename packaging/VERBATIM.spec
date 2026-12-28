@@ -37,7 +37,7 @@ if not IS_MAC:
 hidden = ["keyring.backends.macOS", "keyring.backends.Windows", "winsound", "wave", "tiktoken_ext.openai_public", "tiktoken_ext",
           "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "PySide6.QtNetwork", "cv2"]
 
-hidden += ["sounddevice", "pyaudiowpatch"]
+hidden += ["sounddevice", "pyaudiowpatch", "msal", "msal.oauth2cli", "jwt"]
 for pkg in ["sherpa_onnx", "onnxruntime", "imageio_ffmpeg", "docx", "openpyxl", "cv2", "_sounddevice_data",
             "pyaudiowpatch"]:
     d, b, h = collect_all(pkg)

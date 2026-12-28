@@ -75,7 +75,24 @@ _KO = [(3, "Heart", "female", "warm, US", ("en",)), (2, "Bella", "female", "soft
        (28, "Dora", "female", "Kokoro Spanish", ("es",)), (29, "Alex", "male", "Kokoro Spanish", ("es",)),
        (30, "Siwis", "female", "Kokoro French", ("fr",)), (35, "Sara", "female", "Kokoro Italian", ("it",)),
        (36, "Nicola", "male", "Kokoro Italian", ("it",)), (42, "Dora", "female", "Kokoro Portuguese", ("pt",)),
-       (43, "Alex", "male", "Kokoro Portuguese", ("pt",))]
+       (43, "Alex", "male", "Kokoro Portuguese", ("pt",)),
+       # 3.10 — every other Kokoro v1.0 speaker, so there are many more voices to cast
+       (0, "Alloy", "female", "even, US", ("en",)), (1, "Aoede", "female", "airy, US", ("en",)),
+       (4, "Jessica", "female", "bright, US", ("en",)), (5, "Kore", "female", "steady, US", ("en",)),
+       (6, "Nicole", "female", "soft, close, US", ("en",)), (7, "Nova", "female", "clear, US", ("en",)),
+       (8, "River", "female", "calm, US", ("en",)), (9, "Sarah", "female", "friendly, US", ("en",)),
+       (10, "Sky", "female", "light, US", ("en",)), (11, "Adam", "male", "low, US", ("en",)),
+       (12, "Echo", "male", "mid-tone, US", ("en",)), (13, "Eric", "male", "crisp, US", ("en",)),
+       (14, "Fenrir", "male", "deep, US", ("en",)), (15, "Liam", "male", "young, US", ("en",)),
+       (17, "Onyx", "male", "deep, warm, US", ("en",)), (18, "Puck", "male", "playful, US", ("en",)),
+       (20, "Alice", "female", "British", ("en",)), (22, "Isabella", "female", "warm, British", ("en",)),
+       (23, "Lily", "female", "gentle, British", ("en",)), (24, "Daniel", "male", "calm, British", ("en",)),
+       (25, "Fable", "male", "storyteller, British", ("en",)), (27, "Lewis", "male", "deep, British", ("en",)),
+       (32, "Beta", "female", "Kokoro Hindi", ("hi",)), (34, "Psi", "male", "Kokoro Hindi", ("hi",)),
+       (38, "Gongitsune", "female", "Kokoro Japanese", ("ja",)), (39, "Nezumi", "female", "Kokoro Japanese", ("ja",)),
+       (40, "Tebukuro", "female", "Kokoro Japanese", ("ja",)), (46, "Xiaoni", "female", "Mandarin", ("zh",)),
+       (48, "Xiaoyi", "female", "Mandarin", ("zh",)), (49, "Yunjian", "male", "Mandarin", ("zh",)),
+       (51, "Yunxia", "male", "Mandarin, young", ("zh",))]
 
 VOICES: dict[str, Voice] = {}
 for sid, name, g, ch in _ST:

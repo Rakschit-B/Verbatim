@@ -606,6 +606,10 @@ class Window(QMainWindow):
         self.player = PlayerBar(self)
         col.addWidget(self.player)
         self.player.attach_video(root)
+        self.root_w = root
+        self.toasts: list = []
+        self.jobs.ended.connect(self.notify_job)
+        self._tray()
         self._shortcuts()
 
         self.meta = MetaLoader()
@@ -613,6 +617,7 @@ class Window(QMainWindow):
         self.refresh_table()
         self.update_project_ui()
         self.go("home")
+        QTimer.singleShot(1500, self._apply_team_learning)
         if self.s.auto_check_updates:
             QTimer.singleShot(2500, self.check_updates)
 
@@ -757,6 +762,79 @@ class Window(QMainWindow):
                 traceback.print_exc()
                 self.say(f"{self.PAGES.get(key, (key,))[0]}: part of the page could not load — {exc}")
         self.set_masthead(key)
+
+    # ------------------------------------------------------------------ 3.10 notifications
+    def _apply_team_learning(self):
+        try:
+            from . import team
+
+            res = team.apply_bundled(self.s.output_dir)
+            if res and not res.get("error"):
+                self.say("Team learning from this version applied: " + ", ".join(f"{v} {k}" for k, v in res.items()))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _tray(self):
+        from PySide6.QtWidgets import QSystemTrayIcon
+
+        self.tray = None
+        try:
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                self.tray = QSystemTrayIcon(self.windowIcon() if not self.windowIcon().isNull()
+                                            else QApplication.windowIcon(), self)
+                self.tray.setToolTip("VERBATIM")
+                self.tray.messageClicked.connect(self._open_last_notice)
+                self.tray.show()
+        except Exception:  # noqa: BLE001
+            self.tray = None
+
+    def notify_job(self, job):
+        """A job finished (on any page): in-app card with Open / Show in folder; a system notification and a dock
+        bounce when VERBATIM is in the background."""
+        from .gui_shell import Toast, job_folder, page_for
+
+        ok = job.state == "done"
+        page = page_for(job.title)
+        folder = job_folder(job)
+        title = ("Done — " if ok else "Stopped — ") + job.title
+        text = (job.msg if not ok else (f"Ready in {Path(folder).name}" if folder else "Ready")) or ""
+        self._last_notice = (page, folder)
+        on_open = (lambda: self.go(page)) if page in self.PAGES else None
+        t = Toast(self.root_w, title, text, ok, on_open, folder)
+        t.show()
+        t.raise_()
+        self.toasts = [x for x in self.toasts if x.isVisible()] + [t]
+        self._place_toasts()
+        t.destroyed.connect(lambda *_: QTimer.singleShot(0, self._place_toasts))
+        if not QApplication.activeWindow():
+            QApplication.alert(self, 0)
+            if self.tray is not None:
+                from PySide6.QtWidgets import QSystemTrayIcon
+
+                self.tray.showMessage(title, text + ("  — click to open" if on_open else ""),
+                                      QSystemTrayIcon.Information if ok else QSystemTrayIcon.Warning, 15000)
+        self.say(("✓ " if ok else "⚠ ") + title + (f" — {folder}" if folder else ""))
+
+    def _place_toasts(self):
+        try:
+            vis = [t for t in self.toasts if t.isVisible()]
+        except RuntimeError:
+            vis = []
+        self.toasts = vis
+        y = self.root_w.height() - self.player.height() - 16
+        for t in reversed(vis):
+            t.adjustSize()
+            y -= t.height()
+            t.move(self.root_w.width() - t.width() - 22, y)
+            y -= 10
+
+    def _open_last_notice(self):
+        page, folder = getattr(self, "_last_notice", ("", ""))
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        if page in self.PAGES:
+            self.go(page)
 
     def _job_finished_soon(self):
         QTimer.singleShot(300, qt_workers.main_thread(self._job_finished))
@@ -1237,12 +1315,18 @@ class Window(QMainWindow):
         a.setEnabled(bool(folder))
         m.addAction("Show original file", lambda: open_path(r.path.parent))
         m.addSeparator()
+        m.addAction("Select a section & export…", lambda: self.clip_row(r))
         m.addAction("Extract audio (dialogue / music / effects)…", lambda: (self.go("extract"),
                                                                            self.extract.set_source(str(r.path))))
         a = m.addAction("Transcribe again", lambda: self.requeue(r))
         a.setEnabled(not self.running and r.state in ("ready", "failed", "stopped"))
         a = m.addAction("Remove from list", lambda: self.remove_rows([r]))
         a.setEnabled(not self.running or r.state in ("ready", "failed", "stopped"))
+
+    def clip_row(self, r: Row):
+        from .gui_clip import ClipEditor
+
+        ClipEditor(self, str(r.path)).exec()
 
     def edit_row(self, r: Row):
         self.open_editor(r.outputs.get("json", ""))
@@ -2177,6 +2261,7 @@ class Window(QMainWindow):
         while self.models_box.count():
             it = self.models_box.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         for key, m in CATALOG.items():
             try:
@@ -2756,9 +2841,11 @@ class Window(QMainWindow):
 
 
 def _app():
-    if hasattr(Qt, "HighDpiScaleFactorRoundingPolicy"):
-        QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-    app = QApplication(sys.argv)
+    app = QApplication.instance()
+    if app is None:
+        if hasattr(Qt, "HighDpiScaleFactorRoundingPolicy"):
+            QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+        app = QApplication(sys.argv)
     app.setApplicationName("VERBATIM")
     app.setOrganizationName("Infinite Story")
     app.setStyle("Fusion")

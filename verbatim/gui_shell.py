@@ -49,6 +49,7 @@ from . import qt_workers as _qw  # noqa: E402
 class Job(QObject):
     changed = Signal()
     finished = Signal()
+    ended = Signal()          # 3.10: done or failed — drives the completion notification
 
     def __init__(self, title: str, kind: str = "task"):
         super().__init__()
@@ -72,12 +73,14 @@ class Job(QObject):
         self.files = {k: v for k, v in (files or {}).items() if v and Path(str(v)).exists()}
         self.changed.emit()
         self.finished.emit()
+        self.ended.emit()
 
     def fail(self, err: str):
         if not _qw.on_gui_thread():
             return _qw.main_thread(self.fail)(err)
         self.state, self.msg = "failed", err[:200]
         self.changed.emit()
+        self.ended.emit()
 
     def eta(self) -> str:
         if self.state != "running" or self.frac < 0.03:
@@ -91,6 +94,7 @@ class JobCenter(QObject):
     """Every long thing VERBATIM does shows up here with a progress bar (sidebar + top-bar tray)."""
     changed = Signal()
     finished = Signal()
+    ended = Signal(object)
 
     def __init__(self):
         super().__init__()
@@ -100,6 +104,7 @@ class JobCenter(QObject):
         j = Job(title, kind)
         j.changed.connect(self.changed)
         j.finished.connect(self.finished)
+        j.ended.connect(lambda j=j: self.ended.emit(j))
         self.jobs.insert(0, j)
         self.jobs = self.jobs[:40]
         self.changed.emit()
@@ -296,6 +301,7 @@ class Sidebar(QWidget):
         while self.jobs_box.count():
             it = self.jobs_box.takeAt(0)
             if it.widget():
+                it.widget().hide()                 # a widget waiting for deleteLater still paints where it was
                 it.widget().deleteLater()
         run = self.jobs.running()[:3]
         if run:
@@ -525,6 +531,7 @@ class LibraryPage(QWidget):
         while self.list.count():
             it = self.list.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         k = self.kind.checkedButton().kind if self.kind.checkedButton() else ""
         q = self.q.text().strip().lower()
@@ -612,6 +619,7 @@ class HomePage(QWidget):
         while self.recent.count():
             it = self.recent.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         items = everything(self.w.s.output_dir)[:8]
         queue = [(i.play, i.title, i.sub) for i in items if i.play]
@@ -657,3 +665,62 @@ def track(win, worker, title: str, kind: str = "task"):
             j.done(files_from(res))
     _qw.connect_main(worker.done, fin)
     return j
+
+
+
+# ====================================================================== 3.10 completion notifications
+PAGE_OF = [("Extract audio", "extract"), ("Voiceover", "voiceover"), ("Dialogue", "voiceover"),
+           ("Designing", "voiceover"), ("Learning voice", "voiceover"), ("Sample", "voiceover"),
+           ("Transcrib", "transcribe"), ("Live call", "live"), ("Song", "music"), ("Music", "music"),
+           ("Localis", "video"), ("Film", "film"), ("Learning from", "learn"), ("Publishing", "settings")]
+
+
+def page_for(title: str) -> str:
+    return next((k for pre, k in PAGE_OF if title.startswith(pre) or pre.lower() in title.lower()), "library")
+
+
+class Toast(QFrame):
+    """In-app completion card (bottom right): what finished, Open, Show in folder. Fades after 15 s."""
+
+    def __init__(self, host, title: str, text: str, ok: bool, on_open=None, folder: str = ""):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+
+        super().__init__(host)
+        self.setObjectName("toast")
+        self.setFixedWidth(360)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 12, 14, 12)
+        v.setSpacing(6)
+        top = QHBoxLayout()
+        top.addWidget(_label(("✓  " if ok else "⚠  ") + title, "tileTitle"), 1)
+        x = QPushButton("✕")
+        x.setObjectName("link")
+        x.clicked.connect(self.close)
+        top.addWidget(x)
+        v.addLayout(top)
+        v.addWidget(_label(text, "hint", wrap=True))
+        row = QHBoxLayout()
+        if on_open:
+            b = QPushButton("Open")
+            b.setObjectName("primary")
+            b.clicked.connect(lambda: (on_open(), self.close()))
+            row.addWidget(b)
+        if folder:
+            b = QPushButton("Show in folder")
+            b.setObjectName("link")
+            b.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(folder)))
+            row.addWidget(b)
+        row.addStretch()
+        v.addLayout(row)
+        self.adjustSize()
+        QTimer.singleShot(15000, self.close)
+
+
+def job_folder(job) -> str:
+    for v in (job.files or {}).values():
+        p = Path(str(v))
+        if p.exists():
+            return str(p if p.is_dir() else p.parent)
+    return ""

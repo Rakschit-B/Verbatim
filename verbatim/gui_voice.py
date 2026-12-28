@@ -579,6 +579,7 @@ class VoiceStudio(QWidget):
                     if w:
                         w.deleteLater()
             elif item.widget():
+                item.widget().hide()
                 item.widget().deleteLater()
         self.voice_combos = {}
         if not self.job:
@@ -1133,6 +1134,7 @@ class VoiceStudio(QWidget):
                     if ww:
                         ww.deleteLater()
             elif it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         packs = [("cb", "Expressive voices — Chatterbox (emotion, 23 languages incl. Hindi & Hebrew, speaks your "
                         "custom voices)", tts_chatterbox.SIZE_MB),

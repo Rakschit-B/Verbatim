@@ -17,3 +17,4 @@ faster-whisper>=1.1,<2 ; sys_platform != "darwin" or platform_machine != "arm64"
 ctranslate2>=4.4,<5        # Voice Studio offline translation (also used by faster-whisper)
 sentencepiece>=0.2,<1
 tokenizers>=0.20,<1         # Chatterbox Multilingual text tokenizer (Voice Studio 3.4)
+msal>=1.30,<2

@@ -71,6 +71,7 @@ class MusicRequest:
     sheet: dict = field(default_factory=dict)   # 3.7 song sheet: sections, lyrics, singer per section
     cast: bool = True                 # enforce the singer of each section after generation (casting.py)
     learned: list = field(default_factory=list)  # style words added from your taste
+    human_feel: bool = True           # 3.10: natural vocal phrasing, breaths, dynamics
 
 
 def to_engine(r: MusicRequest, project_root: str, out_dir: str) -> dict:
@@ -80,6 +81,11 @@ def to_engine(r: MusicRequest, project_root: str, out_dir: str) -> dict:
         model = MODELS["base"][0]
     instrumental = r.language == "instrumental" or not r.lyrics.strip()
     caption = r.style.strip() or r.description.strip()
+    human = getattr(r, "human_feel", True)
+    if human and not instrumental and "breath" not in caption.lower():
+        caption += ", expressive human vocal, natural phrasing with breaths, dynamic rise and fall, live feel"
+    elif human and instrumental and "live" not in caption.lower():
+        caption += ", played by real musicians, natural dynamics, slight timing feel"
     if r.exclude.strip():
         caption += f". Avoid: {r.exclude.strip()}"
     req = {

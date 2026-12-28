@@ -245,6 +245,7 @@ QFrame#rightPanel QComboBox, QFrame#rightPanel QLineEdit, QFrame#rightPanel QSpi
 QFrame#rightPanel QCheckBox {{ font-size:12px; }}
 QSplitter::handle {{ background:transparent; }}
 QSplitter::handle:hover {{ background:{t['hover']}; border-radius:4px; }}
+QFrame#toast {{ background:{t['card2']}; border:1px solid {acc}; border-radius:14px; }}
 QPushButton#seg {{ background:transparent; border:0; border-radius:9px; padding:7px 10px; color:{t['sub']}; font-weight:600; }}
 QPushButton#seg:checked {{ background:{t['card']}; color:{t['ink']}; border:1px solid {t['border']}; }}
 QFrame#segBar {{ background:{t['seg']}; border-radius:12px; }}

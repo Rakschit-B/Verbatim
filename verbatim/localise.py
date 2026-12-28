@@ -42,7 +42,7 @@ class LocaliseRequest:
     subtitles_soft: bool = True         # subtitle track inside the MP4 (switchable in players)
     subtitles_burn: bool = False        # subtitles drawn into the picture
     lipsync: bool = False               # re-time the mouths
-    lipsync_mode: str = "auto"          # auto (cloud if set up, else this computer) | local | cloud
+    lipsync_mode: str = "hd"            # hd (EDTalk+GFPGAN here) | fast (Wav2Lip here) | cloud (LatentSync) | auto
     voices: dict = field(default_factory=dict)   # speaker -> voice id chosen by the user (Feature Film)
     names: dict = field(default_factory=dict)    # speaker -> actor name
     kind: str = "video"                 # video (Video Localise) | film (Feature Film)
@@ -153,7 +153,10 @@ def lipsync(video: Path, audio: Path, out: Path, progress=None, mode: str = "aut
         return out
     from . import lipsync as local
 
-    local.sync(video, audio, out, progress, soundtrack=soundtrack)
+    if mode in ("hd", "auto"):
+        local.sync_hd(video, audio, out, progress, soundtrack=soundtrack)
+    else:
+        local.sync(video, audio, out, progress, soundtrack=soundtrack)
     return out
 
 
@@ -185,6 +188,13 @@ def run(req: LocaliseRequest, settings, progress=None, stop=lambda: False) -> di
         own = speaker_voices(src_json, str(video), entry["id"], lambda f, m: say(0.15 + 0.1 * f, m),
                              names=req.names)
     own.update({k: v for k, v in (req.voices or {}).items() if v})
+    try:   # 3.10: the actors' own voices performed by the HD engine (Fish S2 Pro) when it is installed
+        from . import hdvoice
+
+        if hdvoice.ready() and hdvoice.model_ready("fish") and hdvoice.backend() == "mlx":
+            own = {k: ("hd:my:" + v[3:] if v.startswith("my:") else v) for k, v in own.items()}
+    except Exception:
+        pass
     tr = build(req.translator, req.translator_model or "claude-sonnet-5-5", lambda f, m: None)
     results: dict = {}
     for k, lang in enumerate(req.languages):
@@ -231,7 +241,7 @@ def run(req: LocaliseRequest, settings, progress=None, stop=lambda: False) -> di
         film = Path(out["video"]) if out.get("video") else None
         if film and req.lipsync:
             try:
-                p(0.86, "lip-sync on the Cloud GPU…")
+                p(0.86, "lip-sync on the Cloud GPU…" if req.lipsync_mode == "cloud" else "lip-sync…")
                 synced = lipsync(film, Path(out["voice"]), film.with_name(film.stem + " (lip-sync raw).mp4"),
                                  lambda f, m: p(0.86 + 0.08 * f, m), req.lipsync_mode, soundtrack=film)
                 final = film.with_name(film.stem + " (lip-sync).mp4")

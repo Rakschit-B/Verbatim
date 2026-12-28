@@ -223,6 +223,23 @@ class VoiceoverCreator(QWidget):
         self.pace.valueChanged.connect(lambda x: self.pace_lab.setText(f"{x / 100:.2f}×"))
         prow.addWidget(self.pace, 1)
         prow.addWidget(self.pace_lab)
+        prow.addSpacing(14)
+        prow.addWidget(_label("Natural delivery", "sub"))
+        self.natural = QSlider(Qt.Horizontal)
+        self.natural.setRange(0, 100)
+        self.natural.setValue(70)
+        self.natural.setToolTip("Human pauses after full stops, ellipses and dashes, a rise-and-fall in pitch "
+                                "(questions lift, endings settle) and a little pace variation. 0 = flat read.")
+        self.nat_lab = _label("70 %", "time")
+        self.natural.valueChanged.connect(lambda x: self.nat_lab.setText(f"{x} %"))
+        prow.addWidget(self.natural, 1)
+        prow.addWidget(self.nat_lab)
+        from PySide6.QtWidgets import QCheckBox
+
+        self.breaths = QCheckBox("Breaths")
+        self.breaths.setChecked(True)
+        self.breaths.setToolTip("Soft breaths before a new thought, as a narrator takes them")
+        prow.addWidget(self.breaths)
         v.addLayout(prow)
         v.addWidget(_label("LANES — MUSIC, BEATS AND SFX (EACH ONE CHANGEABLE LATER)", "kicker"))
         seg = QFrame()
@@ -515,7 +532,8 @@ class VoiceoverCreator(QWidget):
                       voice_name=self.voice.currentText().split(" · ")[0], style=self.style_name,
                       pace=self.pace.value() / 100, music="file" if mfile else "generate", music_file=mfile,
                       mood=self.mood.currentData() or "", music_level=float(self.level.value()),
-                      beats=self.beats.currentData() or "", sfx=self.sfx.currentData() or "")
+                      beats=self.beats.currentData() or "", sfx=self.sfx.currentData() or "",
+                      natural=self.natural.value() / 100, breaths=self.breaths.isChecked())
         out = self.w.s.output_dir
         from . import qt_workers
         from .gui_shell import track

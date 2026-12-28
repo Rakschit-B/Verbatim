@@ -35,7 +35,9 @@ REQS = ["numpy>=1.26,<2.4", "onnxruntime>=1.18,<2", "sherpa-onnx>=1.12,<2", "ope
         "opencv-python-headless>=4.9,<5", "soundfile", "sounddevice",
         # 3.9 live calls: the Mac's own sound through ScreenCaptureKit
         "pyobjc-core", "pyobjc-framework-ScreenCaptureKit", "pyobjc-framework-CoreMedia",
-        "pyobjc-framework-libdispatch"]
+        "pyobjc-framework-libdispatch",
+        # 3.10 admin team-learning sign-in (Microsoft device code)
+        "msal>=1.30,<2", "PyJWT>=2,<3"]
 KEEP_QT = {"QtCore", "QtGui", "QtWidgets", "QtDBus", "QtSvg", "QtNetwork", "QtMultimedia", "QtMultimediaWidgets",
            "QtConcurrent", "QtOpenGL", "QtOpenGLWidgets"}
 

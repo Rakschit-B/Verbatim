@@ -23,6 +23,11 @@ from .platform_info import IS_MAC, IS_WINDOWS, ffmpeg_path, models_dir
 BASE = "https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/"
 FILES = {"wav2lip": "wav2lip_gan_96.onnx", "face": "yoloface_8n.onnx"}
 SIZE_MB = 160
+# 3.10 HD lip-sync: EDTalk 256 px mouth model + GFPGAN 1.4 face restoration, aligned on 5 face landmarks
+HD_FILES = {"edtalk": ("models-3.3.0", "edtalk_256.onnx"), "gfpgan": ("models-3.0.0", "gfpgan_1.4.onnx")}
+HD_SIZE_MB = 610
+FFHQ_512 = np.array([[0.37691676, 0.46864664], [0.62285697, 0.46912813], [0.50123859, 0.61331904],
+                     [0.39308822, 0.72541100], [0.61150205, 0.72490465]], np.float32) * 512
 LOCAL_LIMIT_MIN = 25          # longer films need a 40-core-GPU Mac, an NVIDIA GPU or the Cloud GPU
 
 
@@ -34,6 +39,22 @@ def model_dir() -> Path:
 
 def installed() -> bool:
     return all((model_dir() / f).exists() for f in FILES.values())
+
+
+def hd_installed() -> bool:
+    return installed() and all((model_dir() / f).exists() for _, f in HD_FILES.values())
+
+
+def ensure_hd(progress=None):
+    from .download import fetch
+
+    ensure(progress)
+    for k, (tag, f) in HD_FILES.items():
+        p = model_dir() / f
+        if not p.exists():
+            fetch(f"https://github.com/facefusion/facefusion-assets/releases/download/{tag}/{f}", p, progress,
+                  f"HD lip-sync model ({k})")
+    return model_dir()
 
 
 def ensure(progress=None):
@@ -164,6 +185,7 @@ class FaceFinder:
         idx = cv2.dnn.NMSBoxes([[float(x0), float(y0), float(x1 - x0), float(y1 - y0)] for x0, y0, x1, y1 in boxes],
                                b[:, 4].astype(float).tolist(), thr, 0.4)
         idx = np.array(idx).reshape(-1)
+        self.last_landmarks = [(b[i, 5:20].reshape(5, 3)[:, :2] / scale).astype(np.float32) for i in idx]
         return [(*map(float, boxes[i]), float(b[i, 4])) for i in idx]
 
 
@@ -309,3 +331,164 @@ def sync(video: str | Path, audio: str | Path, out: str | Path, progress=None, g
     say(1.0, "Lip-sync done.")
     return {"out": str(out), "frames": i, "synced": synced, "seconds": round(time.time() - t0, 1),
             "fps": round(i / max(1e-3, time.time() - t0), 2)}
+
+
+
+# ---------------------------------------------------------------------- 3.10 HD lip-sync
+def ff_audio_frames(wav16k: np.ndarray, fps: float) -> list[np.ndarray]:
+    """FaceFusion's voice frames (what EDTalk was exported with): pre-emphasised, 800-pt STFT (hop 200), 80 mel
+    bands 55–7600 Hz, 16 columns per video frame, log10 * 1.6 + 3.2 clipped to ±4."""
+    import scipy.signal as ss
+
+    a = wav16k.astype(np.float64)
+    if np.any(a):
+        a = a / np.max(np.abs(a))
+    a = ss.lfilter([1.0, -0.97], [1.0], a)
+
+    def h2m(h):
+        return 2595 * np.log10(1 + h / 700)
+
+    def m2h(m):
+        return 700 * (10 ** (m / 2595) - 1)
+
+    bank = np.zeros((80, 401))
+    idx = np.floor(801 * m2h(np.linspace(h2m(55.0), h2m(7600.0), 82)) / 16000).astype(np.int16)
+    for i in range(80):
+        bank[i, idx[i]:idx[i + 1]] = ss.windows.triang(idx[i + 1] - idx[i])
+    spec = bank @ np.abs(ss.stft(a, nperseg=800, nfft=800, noverlap=600)[2])
+    out = []
+    for index in np.arange(0, spec.shape[1], 80 / fps).astype(np.int64):
+        if index < 16:
+            fr = np.full((80, 16), 1e-5)
+            fr[:, 16 - index:] = spec[:, :index] if index else fr[:, :0]
+        else:
+            fr = spec[:, index - 16:index]
+        fr = np.log10(np.maximum(1e-5, fr)) * 1.6 + 3.2
+        out.append(fr.clip(-4, 4).astype(np.float32))
+    return out
+
+
+def _box_mask(size: int = 512, blur: float = 0.3) -> np.ndarray:
+    import cv2
+
+    b = int(size * 0.5 * blur)
+    area = max(b // 2, 1)
+    m = np.ones((size, size), np.float32)
+    m[:area], m[-area:], m[:, :area], m[:, -area:] = 0, 0, 0, 0
+    return cv2.GaussianBlur(m, (0, 0), b * 0.25)
+
+
+def _lower_face_mask(size: int = 512) -> np.ndarray:
+    """Mouth and jaw only (aligned FFHQ crop): the eyes and the rest of the face stay the original pixels."""
+    import cv2
+
+    yy, xx = np.mgrid[0:size, 0:size] / size
+    m = np.clip(1.0 - (((xx - 0.5) / 0.30) ** 2 + ((yy - 0.74) / 0.22) ** 2), 0, 1) ** 0.5
+    m[yy < 0.52] = 0
+    return cv2.GaussianBlur(m.astype(np.float32), (0, 0), size * 0.02)
+
+
+class HDSyncer:
+    """EDTalk mouth (256 px) + optional GFPGAN restore, both on the 512 px FFHQ-aligned face."""
+
+    def __init__(self, restore: bool = True, weight: float = 0.5):
+        self.ed = _session(model_dir() / HD_FILES["edtalk"][1])
+        self.gf = _session(model_dir() / HD_FILES["gfpgan"][1]) if restore else None
+        self.weight = np.array([weight], np.float32)
+        self.box = _box_mask()
+        self.mouth = np.minimum(self.box, _lower_face_mask())
+
+    def apply(self, frame: np.ndarray, lm5: np.ndarray, audio_frame: np.ndarray) -> np.ndarray:
+        import cv2
+
+        M = cv2.estimateAffinePartial2D(lm5, FFHQ_512, method=cv2.RANSAC, ransacReprojThreshold=100)[0]
+        if M is None:
+            return frame
+        crop = cv2.warpAffine(frame, M, (512, 512), borderMode=cv2.BORDER_REPLICATE, flags=cv2.INTER_AREA)
+        t = cv2.resize(crop, (256, 256), interpolation=cv2.INTER_AREA)[:, :, ::-1] / 255.0
+        out = self.ed.run(None, {"source": audio_frame[None, None], "target": t.transpose(2, 0, 1)[None].astype(
+            np.float32), "weight": self.weight})[0][0]
+        synced = (np.clip(out.transpose(1, 2, 0), 0, 1) * 255).astype(np.uint8)[:, :, ::-1]
+        synced = cv2.resize(synced, (512, 512), interpolation=cv2.INTER_CUBIC)
+        if self.gf is not None:
+            g = (synced[:, :, ::-1] / 255.0 - 0.5) / 0.5
+            r = self.gf.run(None, {"input": g.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+            r = ((np.clip(r, -1, 1) + 1) / 2 * 255).round().transpose(1, 2, 0).astype(np.uint8)[:, :, ::-1]
+            synced = cv2.addWeighted(synced, 0.2, r, 0.8, 0)
+        # colour-match the new mouth to the original face so the seam disappears
+        mk = self.mouth[:, :, None]
+        for c in range(3):
+            a, b = crop[:, :, c][self.mouth > 0.5], synced[:, :, c][self.mouth > 0.5]
+            if a.size > 50:
+                synced[:, :, c] = np.clip(synced[:, :, c].astype(np.float32) + (a.mean() - b.mean()), 0, 255)
+        Mi = cv2.invertAffineTransform(M)
+        h, w = frame.shape[:2]
+        inv = cv2.warpAffine(synced, Mi, (w, h), borderMode=cv2.BORDER_REPLICATE)
+        imk = cv2.warpAffine(mk[:, :, 0], Mi, (w, h))[:, :, None]
+        return np.clip(frame * (1 - imk) + inv * imk, 0, 255).astype(np.uint8)
+
+
+def sync_hd(video: str | Path, audio: str | Path, out: str | Path, progress=None, restore: bool = True,
+            weight: float = 0.5, cloud: bool = False, soundtrack: str | Path | None = None) -> dict:
+    """HD lip-sync: every frame with a face — EDTalk 256 + GFPGAN, aligned and colour-matched."""
+    from .voicelab import decode
+
+    say = progress or (lambda f, m: None)
+    video, audio, out = Path(video), Path(audio), Path(out)
+    w, h, fps, dur = _probe(video)
+    if dur / 60 > allowed_minutes(cloud=cloud) + 0.01:
+        raise RuntimeError(f"This video is {dur / 60:.0f} min. On this computer lip-sync runs up to {LOCAL_LIMIT_MIN} "
+                           "min — use a Mac with a 40-core GPU, an NVIDIA PC, or the Cloud GPU for longer films.")
+    say(0.01, "Preparing the HD lip-sync models (one-time download ≈ 610 MB)…")
+    ensure_hd(lambda f, m: say(0.01 + 0.04 * f, m))
+    finder = FaceFinder()
+    hd = HDSyncer(restore, weight)
+    wav = decode(audio, 16000, 1)
+    wav = wav.mean(1) if wav.ndim > 1 else wav
+    frames_a = ff_audio_frames(wav.astype(np.float32), fps)
+    flags = 0x08000000 if IS_WINDOWS else 0
+    reader = subprocess.Popen([ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-i", str(video), "-f", "rawvideo",
+                               "-pix_fmt", "bgr24", "-"], stdout=subprocess.PIPE, creationflags=flags)
+    tmp = out.with_suffix(".video.mp4")
+    writer = subprocess.Popen([ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo",
+                               "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", f"{fps:.5f}", "-i", "-", "-c:v", "libx264",
+                               "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p", str(tmp)],
+                              stdin=subprocess.PIPE, creationflags=flags)
+    n_total, fsize, i, synced, t0 = max(1, int(dur * fps)), w * h * 3, 0, 0, time.time()
+    smooth = None
+    while True:
+        raw = reader.stdout.read(fsize)
+        if len(raw) < fsize:
+            break
+        frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3).copy()
+        faces = finder.find(frame)
+        if faces:
+            k = max(range(len(faces)), key=lambda j: (faces[j][2] - faces[j][0]) * (faces[j][3] - faces[j][1]))
+            lm = finder.last_landmarks[k]
+            smooth = lm if smooth is None or np.abs(lm - smooth).max() > 40 else 0.6 * smooth + 0.4 * lm
+            af = frames_a[min(i, len(frames_a) - 1)] if frames_a else np.full((80, 16), -4, np.float32)
+            frame = hd.apply(frame, smooth.astype(np.float32), af)
+            synced += 1
+        else:
+            smooth = None
+        writer.stdin.write(frame.tobytes())
+        i += 1
+        if i % 10 == 0:
+            el = time.time() - t0
+            rate = i / max(el, 1e-3)
+            left = (n_total - i) / max(rate, 1e-3)
+            say(0.05 + 0.9 * min(1.0, i / n_total), f"HD lip-sync {i}/{n_total} frames · {rate:.1f} fps · "
+                                                    f"~{int(left // 60)} min {int(left % 60)} s left")
+    writer.stdin.close()
+    writer.wait()
+    reader.wait()
+    say(0.96, "Adding the soundtrack…")
+    r = subprocess.run([ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-i", str(tmp), "-i",
+                        str(soundtrack or audio), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac",
+                        "-b:a", "192k", "-shortest", str(out)], capture_output=True, creationflags=flags)
+    tmp.unlink(missing_ok=True)
+    if r.returncode != 0 or not out.exists():
+        raise RuntimeError("Could not write the lip-synced video")
+    say(1.0, "HD lip-sync done.")
+    return {"out": str(out), "frames": i, "synced": synced, "seconds": round(time.time() - t0, 1),
+            "fps": round(i / max(1e-3, time.time() - t0), 2), "mode": "hd"}

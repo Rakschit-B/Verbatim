@@ -269,10 +269,16 @@ class VideoStudio(QWidget):
         v.addWidget(self.subs_soft)
         self.subs_burn = QCheckBox("Burn subtitles into the picture")
         v.addWidget(self.subs_burn)
-        self.lipsync = QCheckBox("Lip-sync the faces  ·  Cloud GPU, beta")
-        self.lipsync.setToolTip("Re-times the speaking face's mouth to the new language — on this computer (any Mac or "
-                                "PC, up to 25 min) or on your Cloud GPU (LatentSync, best quality).")
+        self.lipsync = QCheckBox("Lip-sync the faces")
+        self.lipsync.setToolTip("Re-draws the speaking face's mouth for the new language")
         v.addWidget(self.lipsync)
+        self.lip_mode = QComboBox()
+        self.lip_mode.addItem("HD lip-sync — sharp mouth, face restored (best on this computer, slower)", "hd")
+        self.lip_mode.addItem("Fast lip-sync — quick preview quality", "fast")
+        self.lip_mode.addItem("Cloud GPU — LatentSync 1.6 (best, needs Settings › Cloud GPU)", "cloud")
+        self.lipsync.toggled.connect(self.lip_mode.setEnabled)
+        self.lip_mode.setEnabled(False)
+        v.addWidget(self.lip_mode)
         self.quality = QComboBox()
         self.quality.addItem("Studio quality (slower, best)", "studio")
         self.quality.addItem("Standard (faster)", "standard")
@@ -312,7 +318,9 @@ class VideoStudio(QWidget):
 
         cloud = active_for("lipsync")
         self.lipsync.setEnabled(True)
-        self.lipsync.setText("Lip-sync the faces  ·  " + ("Cloud GPU" if cloud else "on this computer (slower)"))
+        self.lipsync.setText("Lip-sync the faces")
+        if cloud:
+            self.lip_mode.setCurrentIndex(2)
 
     def choose(self):
         p, _ = QFileDialog.getOpenFileName(self, "Choose the film", str(Path.home() / "Movies"),
@@ -354,7 +362,7 @@ class VideoStudio(QWidget):
                                style=self.style.currentData(), direct=self.direct.isChecked(),
                                keep_background=self.keep_bg.isChecked(), subtitles_soft=self.subs_soft.isChecked(),
                                subtitles_burn=self.subs_burn.isChecked(), lipsync=self.lipsync.isChecked(),
-                               quality=self.quality.currentData())
+                               lipsync_mode=self.lip_mode.currentData(), quality=self.quality.currentData())
 
     def start(self):
         if self.thread and self.thread.isRunning():

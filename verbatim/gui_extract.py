@@ -111,14 +111,29 @@ class ExtractAudio(QWidget):
         v.addWidget(self.drop)
         self.info = _label("", "hint", wrap=True)
         v.addWidget(self.info)
+        srow = QHBoxLayout()
+        self.sec_btn = QPushButton("  Select a section…")
+        self.sec_btn.setObjectName("ghost")
+        self.sec_btn.setIcon(th.icon("scissors", _t()["ink"], 15))
+        self.sec_btn.setToolTip("Choose part of the file on its waveform — extract or export only that part")
+        self.sec_btn.setEnabled(False)
+        self.sec_btn.clicked.connect(self.pick_section)
+        srow.addWidget(self.sec_btn)
+        self.sec_lab = _label("Whole file", "hint")
+        srow.addWidget(self.sec_lab, 1)
+        v.addLayout(srow)
         v.addWidget(_label("2 · WHAT TO PULL OUT", "kicker"))
         self.c_full = QCheckBox("Full sound track — exactly as it is (WAV + MP3)")
         self.c_full.setChecked(True)
         self.c_dme = QCheckBox("Dialogue / voice-over, music and sound effects — three separate lanes")
         self.c_dme.setChecked(True)
         self.c_songs = QCheckBox("Vocals and instrumental — best for songs and music videos")
+        self.c_best = QCheckBox("    Best-quality vocals — Mel-Band RoFormer (slower, cleaner)")
+        self.c_best.setToolTip("A newer, much cleaner vocal model (MIT). Downloads once; about 2–3 min per song "
+                               "minute on a laptop CPU.")
+        self.c_stems4 = QCheckBox("Four stems — drums, bass, other instruments, vocals (SCNet)")
         self.c_stereo = QCheckBox("Keep the stems in stereo (twice as long)")
-        for b in (self.c_full, self.c_dme, self.c_songs, self.c_stereo):
+        for b in (self.c_full, self.c_dme, self.c_songs, self.c_best, self.c_stems4, self.c_stereo):
             b.toggled.connect(self.estimate)
             v.addWidget(b)
         about = _label("Dialogue / music / effects uses TIGER-DnR, trained on film and TV sound tracks. It runs on "
@@ -192,7 +207,20 @@ class ExtractAudio(QWidget):
         if p:
             self.set_source(p)
 
+    def pick_section(self):
+        from .gui_clip import ClipEditor
+
+        dlg = ClipEditor(self, self.source, "Extract only this section")
+        if dlg.exec() and dlg.section:
+            a, b = dlg.section
+            full = abs(a) < 0.05 and abs(b - getattr(self, "secs", b)) < 0.05
+            self.section = None if full else (a, b)
+            self.sec_lab.setText("Whole file" if full else f"Only {fmt(int(a * 1000))} – {fmt(int(b * 1000))}")
+
     def set_source(self, path: str):
+        self.section = None
+        if hasattr(self, "sec_lab"):
+            self.sec_lab.setText("Whole file")
         from .audio import probe
         from .soundtrack import NO_SOUND, audio_streams
 
@@ -212,6 +240,7 @@ class ExtractAudio(QWidget):
         extra = f" · {len(streams)} audio tracks (the first is used)" if len(streams) > 1 else ""
         self.info.setText(f"{fmt(int(self.secs * 1000))} long{extra}")
         self.go.setEnabled(True)
+        self.sec_btn.setEnabled(True)
         self.estimate()
 
     def estimate(self):
@@ -224,7 +253,8 @@ class ExtractAudio(QWidget):
         self.c_stereo.setEnabled(self.c_dme.isChecked())
 
     def parts(self) -> tuple:
-        return tuple(k for k, b in (("full", self.c_full), ("dme", self.c_dme), ("songs", self.c_songs))
+        return tuple(k for k, b in (("full", self.c_full), ("dme", self.c_dme), ("songs", self.c_songs),
+                                    ("stems4", self.c_stems4))
                      if b.isChecked())
 
     # ------------------------------------------------------------ run
@@ -239,10 +269,11 @@ class ExtractAudio(QWidget):
         from .soundtrack import extract
 
         src, out, stereo = self.source, self.w.s.output_dir, self.c_stereo.isChecked()
+        best, section = self.c_best.isChecked(), getattr(self, "section", None)
         self.go.setEnabled(False)
         self.bar.setVisible(True)
         self.bar.setValue(0)
-        self.worker = _Job(lambda p: extract(src, out, parts, stereo, p))
+        self.worker = _Job(lambda p: extract(src, out, parts, stereo, p, best_vocals=best, section=section))
         qt_workers.connect_main(self.worker.progress, self.on_progress)
         qt_workers.connect_main(self.worker.done, self.on_done)
         track(self.w, self.worker, f"Extract audio: {Path(src).name}", "download")

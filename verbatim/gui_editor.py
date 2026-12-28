@@ -193,6 +193,11 @@ class EditorWindow(QDialog):
         self.play_btn.setToolTip("Play the selected line and keep going (Space)")
         self.play_btn.clicked.connect(self.toggle_play)
         head.addWidget(self.play_btn)
+        b = QPushButton("  Export section…")
+        b.setIcon(th.icon("scissors", T["ink"], 15))
+        b.setToolTip("Select lines, then export just that part of the recording (audio or video)")
+        b.clicked.connect(self.export_section)
+        head.addWidget(b)
         b = QPushButton("  Open folder")
         b.setIcon(th.icon("open", T["ink"], 15))
         b.clicked.connect(self.open_folder)
@@ -408,6 +413,21 @@ class EditorWindow(QDialog):
         return True
 
     # ------------------------------------------------------------ audio
+    def export_section(self):
+        m = self.media()
+        if m is None:
+            self.status.setText("Original media not found (moved or renamed).")
+            return
+        from .gui_clip import ClipEditor
+
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        dlg = ClipEditor(self, str(m))
+        if rows:
+            segs = self.ed.t.segments
+            dlg.wave.set_sel(max(0.0, segs[rows[0]].start - 0.1), segs[rows[-1]].end + 0.1)
+            dlg.from_wave(dlg.wave.a, dlg.wave.b)
+        dlg.exec()
+
     def media(self) -> Path | None:
         p = self.ed.source
         return p if p.exists() else None

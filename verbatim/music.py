@@ -183,7 +183,14 @@ def separate_background(media: str | Path, progress=None) -> np.ndarray:
     from .voicelab import decode, separate
 
     mix = decode(media, 44100, 2)
-    _, bg = separate(mix, 44100, progress)
+    try:   # 3.10: TIGER keeps music AND sound effects and removes only the dialogue (film/TV trained)
+        from . import soundtrack
+
+        model = soundtrack.tiger_model(progress)
+        bg = np.stack([sum(soundtrack.separate_dme(mix[:, c], model, progress)[k] for k in ("music", "effects"))
+                       for c in range(2)], 1)
+    except Exception:
+        _, bg = separate(mix, 44100, progress)
     from .tts import resample
 
     return np.stack([resample(bg[:, c], 44100, SR) for c in range(2)], 1)

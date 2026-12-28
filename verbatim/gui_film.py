@@ -267,13 +267,15 @@ class FeatureFilm(QWidget):
                 while it.layout().count():
                     x = it.layout().takeAt(0)
                     if x.widget():
+                        x.widget().hide()
                         x.widget().deleteLater()
             elif it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         items = [("Voice cloning (Chatterbox)", tts_chatterbox.is_installed(), "cb",
                   f"{tts_chatterbox.SIZE_MB / 1000:.1f} GB"),
                  ("Tone colour (OpenVoice)", tts.openvoice_ready(), "op", "1.5 GB"),
-                 ("Lip-sync on this computer", lipsync.installed(), "lip", f"{lipsync.SIZE_MB} MB"),
+                 ("HD lip-sync on this computer", lipsync.hd_installed(), "lip", f"{lipsync.HD_SIZE_MB} MB"),
                  ("Cloud GPU (for long films)", active_for("lipsync"), "", "")]
         for text, ok, key, size in items:
             row = QHBoxLayout()
@@ -291,7 +293,7 @@ class FeatureFilm(QWidget):
             if key == "lip":
                 from . import lipsync
 
-                lipsync.ensure(progress)
+                lipsync.ensure_hd(progress)
             elif key == "cb":
                 from . import tts
 
@@ -357,6 +359,7 @@ class FeatureFilm(QWidget):
         while self.actors.count():
             it = self.actors.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         self.actor_rows = []
 
@@ -450,7 +453,7 @@ class FeatureFilm(QWidget):
                               consent_person=self.rights_by.text().strip(), translator=self.translator.currentData(),
                               direct=True, keep_background=self.keep_bg.isChecked(),
                               subtitles_soft=self.subs.isChecked(), lipsync=lip != "off",
-                              lipsync_mode="auto" if lip == "auto" else "local", quality=self.quality.currentData(),
+                              lipsync_mode={"auto": "auto", "local": "hd"}.get(lip, lip), quality=self.quality.currentData(),
                               voices=voices, names=names, kind="film",
                               transcript=(self.analysis or {}).get("transcript", ""))
         settings = copy.deepcopy(self.w.collect_settings())
@@ -469,6 +472,7 @@ class FeatureFilm(QWidget):
         while self.results.count():
             it = self.results.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         from .gui_shell import ItemRow
         from .library import Item

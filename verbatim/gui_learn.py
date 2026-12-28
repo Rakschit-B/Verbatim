@@ -104,6 +104,22 @@ class LearningPage(QWidget):
         self.list.setSpacing(6)
         sc.setWidget(inner)
         rv.addWidget(sc, 1)
+        rv.addWidget(_label("TEAM LEARNING", "kicker"))
+        trow = QHBoxLayout()
+        share = QPushButton("  Share my learning…")
+        share.setObjectName("ghost")
+        share.setIcon(th.icon("upload", _t()["ink"], 15))
+        share.setToolTip("Save everything VERBATIM learned on this computer as a pack for the team folder / the admin")
+        share.clicked.connect(self.share)
+        trow.addWidget(share)
+        self.admin_btn = QPushButton("  Admin…")
+        self.admin_btn.setObjectName("ghost")
+        self.admin_btn.setIcon(th.icon("lock", _t()["ink"], 15))
+        self.admin_btn.setToolTip("Admin only: sign in with Microsoft to collect and download the team's learning")
+        self.admin_btn.clicked.connect(self.admin)
+        trow.addWidget(self.admin_btn)
+        trow.addStretch()
+        rv.addLayout(trow)
         h.addWidget(right, 2)
 
     def refresh(self):
@@ -213,3 +229,213 @@ class LearningPage(QWidget):
             return
         remove(d["id"], self.w.s.output_dir)
         self.refresh()
+
+
+    # ------------------------------------------------------------------ 3.10 team learning
+    def share(self):
+        from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+
+        from . import team
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Share my learning")
+        f = QFormLayout(dlg)
+        f.addRow(_label("Saves what VERBATIM learned on this computer (Learning library, characters, voiceover "
+                        "styles, pronunciations, music taste) as one pack. Put it in the team folder — the admin "
+                        "combines everyone's packs.", "hint", wrap=True))
+        name = QLineEdit()
+        name.setPlaceholderText("Your name")
+        f.addRow("Your name", name)
+        voices = QCheckBox("Also include my cloned voices (only those with a consent record)")
+        f.addRow(voices)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Choose folder and save")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if dlg.exec() != QDialog.Accepted or not name.text().strip():
+            return
+        d = QFileDialog.getExistingDirectory(self, "Team folder (OneDrive / SharePoint / shared drive)",
+                                             str(Path.home()))
+        if not d:
+            return
+        try:
+            p = team.export_pack(d, name.text().strip(), self.w.s.output_dir, voices.isChecked())
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Share my learning", str(exc))
+            return
+        self.status.setText(f"Saved {p.name} — the admin can now collect it.")
+
+    def admin(self):
+        from . import team
+
+        if not team.admin_email():
+            if not self.sign_in():
+                return
+        AdminDialog(self).exec()
+
+    def sign_in(self) -> bool:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QInputDialog, QVBoxLayout
+
+        from . import team
+
+        cid = team.client_id()
+        if not cid:
+            cid, ok = QInputDialog.getText(
+                self, "Admin sign-in — one-time setup",
+                "Microsoft app (client) ID for VERBATIM admin sign-in.\n\nOne-time: portal.azure.com › Microsoft "
+                "Entra ID › App registrations › New registration › name VERBATIM Admin, “Accounts in any "
+                "organizational directory and personal Microsoft accounts”, then Authentication › Allow public "
+                "client flows = Yes. Copy the Application (client) ID here:")
+            if not ok or not cid.strip():
+                return False
+            team.set_client_id(cid.strip())
+        try:
+            si = team.AdminSignIn()
+            flow = si.start()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Admin sign-in", str(exc))
+            return False
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Sign in with Microsoft")
+        v = QVBoxLayout(dlg)
+        v.addWidget(_label("1 · Open microsoft.com/devicelogin", "h3"))
+        v.addWidget(_label("2 · Enter this code, sign in as rakschit@infinitestory.in or rakschit@gmail.com and "
+                           "approve in Microsoft Authenticator:", "hint", wrap=True))
+        code = _label(flow["user_code"], "display")
+        code.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        v.addWidget(code)
+        st = _label("Waiting for Microsoft…", "hint")
+        v.addWidget(st)
+        bb = QDialogButtonBox(QDialogButtonBox.Cancel)
+        bb.rejected.connect(dlg.reject)
+        v.addWidget(bb)
+        QDesktopServices.openUrl(QUrl(flow.get("verification_uri", "https://microsoft.com/devicelogin")))
+        box = {}
+        job = _Job(lambda p: si.finish())
+
+        def done(email, err):
+            box["email"], box["err"] = email, err
+            if dlg.isVisible():
+                dlg.accept() if email else dlg.reject()
+        qt_workers.connect_main(job.done, done)
+        th_ = qt_workers.start(job, job.run, [job.done])
+        self._signin_thread = (job, th_)
+        dlg.exec()
+        if box.get("err"):
+            QMessageBox.warning(self, "Admin sign-in", box["err"].split(": ", 1)[-1])
+            return False
+        if box.get("email"):
+            self.status.setText(f"Signed in as admin: {box['email']}")
+            return True
+        return False
+
+
+class AdminDialog:
+    """Collect packs from the team folder, merge them, download the team learning, apply it here."""
+
+    def __init__(self, page: LearningPage):
+        from PySide6.QtWidgets import QDialog, QHBoxLayout, QListWidget, QListWidgetItem, QVBoxLayout
+
+        from . import team
+
+        self.page = page
+        self.dlg = QDialog(page)
+        self.dlg.setWindowTitle(f"Team learning — admin ({team.admin_email()})")
+        self.dlg.resize(640, 460)
+        v = QVBoxLayout(self.dlg)
+        v.addWidget(_label("Everyone's learning packs", "h2"))
+        self.list = QListWidget()
+        self.list.setSelectionMode(QListWidget.ExtendedSelection)
+        v.addWidget(self.list, 1)
+        self.QListWidgetItem = QListWidgetItem
+        row = QHBoxLayout()
+        for text, fn in (("Collect from team folder…", self.collect), ("Add packs…", self.add),
+                         ("Download team learning…", self.download), ("Apply to this computer", self.apply_here),
+                         ("Sign out", self.sign_out)):
+            b = QPushButton(text)
+            b.setObjectName("primary" if text.startswith("Download") else "ghost")
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        v.addLayout(row)
+        self.note = _label("Download team learning combines every pack in the list into one file. Send that file "
+                           "with your next build request and every new VERBATIM starts with all of it.", "hint",
+                           wrap=True)
+        v.addWidget(self.note)
+        self.packs: list[dict] = []
+
+    def exec(self):
+        return self.dlg.exec()
+
+    def _show(self):
+        self.list.clear()
+        for m in self.packs:
+            c = m.get("counts", {})
+            self.list.addItem(f"{m.get('person', '?')}  ·  {m.get('made', '')}  ·  {c.get('learning', 0)} references, "
+                              f"{c.get('styles', 0)} styles, {c.get('voices', 0)} voices")
+
+    def collect(self):
+        from . import team
+
+        d = QFileDialog.getExistingDirectory(self.dlg, "Team folder", str(Path.home()))
+        if d:
+            have = {m["file"] for m in self.packs}
+            self.packs += [m for m in team.collect(d) if m["file"] not in have]
+            self._show()
+
+    def add(self):
+        from . import team
+
+        paths, _ = QFileDialog.getOpenFileNames(self.dlg, "Learning packs", str(Path.home()),
+                                                f"VERBATIM learning (*{team.EXT})")
+        for p in paths:
+            try:
+                self.packs.append(team.read_manifest(p))
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.warning(self.dlg, "Pack", f"{Path(p).name}: {exc}")
+        self._show()
+
+    def _need_admin(self) -> bool:
+        from . import team
+
+        if not team.admin_email():
+            QMessageBox.information(self.dlg, "Admin", "Your admin session ended — sign in again.")
+            self.dlg.reject()
+            return False
+        return True
+
+    def download(self):
+        from . import team
+
+        if not self._need_admin() or not self.packs:
+            return
+        dest, _ = QFileDialog.getSaveFileName(self.dlg, "Save team learning", str(Path.home() / "Downloads" /
+                                              f"team{team.EXT}"), f"*{team.EXT}")
+        if not dest:
+            return
+        p = team.merge([m["file"] for m in self.packs], dest, team.admin_email())
+        m = team.read_manifest(p)
+        self.note.setText(f"Team learning saved: {p.name} — {m['counts']['learning']} references, "
+                          f"{m['counts']['characters']} characters, {m['counts']['styles']} styles from "
+                          f"{len(self.packs)} packs.")
+
+    def apply_here(self):
+        from . import team
+
+        if not self._need_admin() or not self.packs:
+            return
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp()) / f"team{team.EXT}"
+        team.merge([m["file"] for m in self.packs], tmp, team.admin_email())
+        res = team.apply(tmp, self.page.w.s.output_dir)
+        self.note.setText("Applied here: " + ", ".join(f"{v} {k}" for k, v in res.items()))
+        self.page.refresh()
+
+    def sign_out(self):
+        from . import team
+
+        team.sign_out()
+        self.dlg.accept()

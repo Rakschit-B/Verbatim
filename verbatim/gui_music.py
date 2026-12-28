@@ -384,6 +384,10 @@ class MusicStudio(QWidget):
         qrow = QHBoxLayout()
         self.max_mode = QCheckBox("Max quality (slower)")
         qrow.addWidget(self.max_mode)
+        self.human = QCheckBox("Human feel")
+        self.human.setChecked(True)
+        self.human.setToolTip("Ask for natural vocal phrasing with breaths and a dynamic rise and fall — less robotic")
+        qrow.addWidget(self.human)
         qrow.addStretch()
         qrow.addWidget(_label("Seed", "sub"))
         self.seed = QSpinBox()
@@ -692,7 +696,7 @@ class MusicStudio(QWidget):
                                language="instrumental" if inst else sheet.language, bpm=self.bpm.value() or None,
                                key=self.key.currentData() or "", duration=float(self.duration.value()),
                                takes=self.takes.value(), seed=self.seed.value(), exclude=avoid,
-                               max_mode=self.max_mode.isChecked(), sheet={} if inst else sheet.as_dict(),
+                               max_mode=self.max_mode.isChecked(), human_feel=self.human.isChecked(), sheet={} if inst else sheet.as_dict(),
                                cast=self.cast.isChecked() and not inst, learned=learned, **ref)
 
     def _reference_fields(self) -> dict:
@@ -728,6 +732,7 @@ class MusicStudio(QWidget):
         while self.rows.count():
             it = self.rows.takeAt(0)
             if it.widget():
+                it.widget().hide()
                 it.widget().deleteLater()
         q = self.search.text().strip().lower() if hasattr(self, "search") else ""
         items = [x for x in ms.load_history(self.w.s.output_dir)
