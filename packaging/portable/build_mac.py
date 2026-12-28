@@ -32,7 +32,10 @@ REQS = ["numpy>=1.26,<2.4", "onnxruntime>=1.18,<2", "sherpa-onnx>=1.12,<2", "ope
         "rapidfuzz>=3.6,<4", "requests>=2.31,<3", "keyring>=25,<26", "imageio-ffmpeg>=0.5,<1", "cryptography>=42,<47",
         "PySide6-Essentials==6.9.3", "shiboken6==6.9.3", "mlx>=0.25", "numba", "tqdm", "more-itertools", "tiktoken",
         "huggingface_hub", "scipy", "ctranslate2>=4.4,<5", "sentencepiece>=0.2,<1", "pyyaml", "tokenizers>=0.20,<1",
-        "opencv-python-headless>=4.9,<5", "soundfile"]
+        "opencv-python-headless>=4.9,<5", "soundfile", "sounddevice",
+        # 3.9 live calls: the Mac's own sound through ScreenCaptureKit
+        "pyobjc-core", "pyobjc-framework-ScreenCaptureKit", "pyobjc-framework-CoreMedia",
+        "pyobjc-framework-libdispatch"]
 KEEP_QT = {"QtCore", "QtGui", "QtWidgets", "QtDBus", "QtSvg", "QtNetwork", "QtMultimedia", "QtMultimediaWidgets",
            "QtConcurrent", "QtOpenGL", "QtOpenGLWidgets"}
 

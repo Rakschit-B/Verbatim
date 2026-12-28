@@ -158,6 +158,7 @@ class Request:
     beats: str = ""                      # 3.8 lanes: a beats style from beats.STYLES ("" = no beats lane)
     beats_bpm: float = 0.0
     sfx: str = ""                        # an SFX pack from beats.PACKS ("" = no SFX lane)
+    cast: dict = field(default_factory=dict)   # 3.9 dialogue: speaker name -> voice id (or "char:<id>")
 
 
 def library_path(output_dir) -> Path:
@@ -200,8 +201,26 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     safe = re.sub(r'[\\/:*?"<>|]+', " ", req.title).strip() or "Voiceover"
     folder = Path(output_dir) / "Voiceovers" / f"{stamp} {safe}"
     folder.mkdir(parents=True, exist_ok=True)
-    job = dub.new_script_job(req.script, req.lang, safe, folder, req.lang)
-    job.voices = {"Narrator": req.voice} if req.voice else {}
+    from . import characters
+
+    script = apply_pronunciations(req.script)
+    voice, cstyle = characters.resolve(req.voice) if req.voice else ("", "")
+    if cstyle and req.style == "Warm narrator":
+        st = get_style(cstyle)
+    dialogue = parse_dialogue(script) if req.cast else []
+    plain = "\n\n".join(t for _, t in dialogue) if dialogue else script
+    job = dub.new_script_job(plain, req.lang, safe, folder, req.lang)
+    job.voices = {"Narrator": voice} if voice else {}
+    if dialogue:          # one line per spoken turn, each with its own voice
+        job.lines = []
+        t = 0.0
+        for k, (spk, text) in enumerate(dialogue):
+            dur = max(1.0, len(text) / dub.CHARS_PER_SEC.get(req.lang, 15.0))
+            job.lines.append(dub.Line(k, round(t, 3), round(t + dur, 3), spk, text, text=text))
+            t += dur + 0.35
+        job.paragraph_ends = list(range(len(job.lines)))
+        job.duration = t
+        job.voices = {spk: characters.resolve(v)[0] for spk, v in req.cast.items()}
     job.speed = float(np.clip(st.speed * req.pace, 0.75, 1.3))
     job.fx_preset = st.fx
     job.quality = req.quality
@@ -215,16 +234,17 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
             ln.intensity = round(0.5 * ln.intensity + 0.5 * st.intensity, 2)
     except Exception:
         pass
+    apply_tags(job)
     say(0.03, f"Voicing in “{st.name}” style…")
     out = dub.render(job, synth or Synth(progress=lambda f, m: say(0.05 + 0.6 * f, m), quality=req.quality),
                      lambda f, m: say(0.05 + 0.65 * f, m), mix=False, video=False)
-    voice = Path(out["voice"])
-    res = {"folder": str(folder), "voice_wav": str(voice), "style": st.name, "duration": job.duration}
-    res["voice_mp3"] = _mp3(voice, f"{req.title} (voice)")
+    voice_wav = Path(out["voice"])
+    res = {"folder": str(folder), "voice_wav": str(voice_wav), "style": st.name, "duration": job.duration}
+    res["voice_mp3"] = _mp3(voice_wav, f"{req.title} (voice)")
     from . import mixer
 
     sess = mixer.Session(str(folder), req.title, duck_db=float(min(-4.0, req.music_level + 8.0)))
-    sess.set_lane("voice", str(voice), f"{req.voice_name or 'Voice'} · {st.name}")
+    sess.set_lane("voice", str(voice_wav), f"{req.voice_name or ('Dialogue' if dialogue else 'Voice')} · {st.name}")
     secs = job.duration + 7.0
     if req.music != "none":
         say(0.75, "Scoring the music lane…")
@@ -301,3 +321,82 @@ def lane_seconds(sess) -> float:
         v, sr = read_wav(Path(vl.file))
         return len(v) / sr + 7.0
     return 60.0
+
+
+# ------------------------------------------------------------------ 3.9: dialogue, audio tags, pronunciations
+
+_TURN = re.compile(r"^\s*([A-Za-z\u0900-\u097F][\w .'\u0900-\u097F-]{0,30}?)\s*[:：]\s*(.+)$")
+
+
+def parse_dialogue(script: str) -> list[tuple[str, str]]:
+    """'Riya: Hello!' lines → [(speaker, text)]. Lines without a name continue the previous speaker."""
+    out: list[tuple[str, str]] = []
+    for raw in script.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _TURN.match(line)
+        if m and not m.group(1).lower().startswith(("http", "note")):
+            out.append((m.group(1).strip(), m.group(2).strip()))
+        elif out:
+            out[-1] = (out[-1][0], out[-1][1] + " " + line)
+        else:
+            out.append(("Narrator", line))
+    return out
+
+
+def speakers(script: str) -> list[str]:
+    seen = []
+    for s, _ in parse_dialogue(script):
+        if s not in seen:
+            seen.append(s)
+    return seen
+
+
+TAG_EMOTION = {"whisper": "whisper", "whispers": "whisper", "whispering": "whisper", "excited": "excited",
+               "happy": "joyful", "happily": "joyful", "joyful": "joyful", "laughing": "joyful", "sad": "sad",
+               "sadly": "sad", "sorrowful": "sad", "calm": "calm", "calmly": "calm", "warm": "warm",
+               "warmly": "warm", "serious": "serious", "seriously": "serious", "urgent": "urgent",
+               "urgently": "urgent", "hopeful": "inspiring", "inspiring": "inspiring", "neutral": "neutral"}
+_TAG = re.compile(r"^\s*\[([a-zA-Z ]{2,24})\]\s*")
+
+
+def apply_tags(job):
+    """ElevenLabs-v3-style inline direction: a line that starts with [whisper], [excited], [sad]… is performed
+    that way. The tag is removed from the spoken text (HD voices also receive it as an acting tag)."""
+    for ln in job.lines:
+        src = ln.text or ln.source
+        m = _TAG.match(src)
+        if not m:
+            continue
+        emo = TAG_EMOTION.get(m.group(1).strip().lower())
+        clean = src[m.end():]
+        ln.source = _TAG.sub("", ln.source, count=1)
+        ln.text = clean
+        if emo:
+            ln.emotion, ln.intensity = emo, max(0.6, float(getattr(ln, "intensity", 0.5) or 0.5))
+
+
+def pron_path() -> Path:
+    from .platform_info import user_data_dir
+
+    return user_data_dir() / "pronunciations.json"
+
+
+def pronunciations() -> dict:
+    try:
+        return json.loads(pron_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_pronunciations(d: dict):
+    pron_path().write_text(json.dumps({k: v for k, v in d.items() if k.strip() and v.strip()}, ensure_ascii=False,
+                                      indent=1), encoding="utf-8")
+
+
+def apply_pronunciations(text: str, table: dict | None = None) -> str:
+    """Pronunciation dictionary (like ElevenLabs'): 'DDL' → 'D D L', 'Rakschit' → 'Rak-shit'."""
+    for word, say in sorted((table if table is not None else pronunciations()).items(), key=lambda x: -len(x[0])):
+        text = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", say, text, flags=re.I)
+    return text

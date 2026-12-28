@@ -156,6 +156,15 @@ class VoiceoverCreator(QWidget):
         self.script.setMinimumHeight(220)
         self.script.textChanged.connect(self.count)
         v.addWidget(self.script, 2)
+        trow = QHBoxLayout()
+        trow.addWidget(_label("Direct any sentence: start it with [whisper] [excited] [sad] [calm] [serious] "
+                              "[urgent] [warm].", "hint", wrap=True), 1)
+        pron = QPushButton("Pronunciations…")
+        pron.setObjectName("link")
+        pron.setToolTip("Teach VERBATIM how to say names, brands and acronyms (e.g. DDL → D D L)")
+        pron.clicked.connect(self.edit_pronunciations)
+        trow.addWidget(pron)
+        v.addLayout(trow)
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(_label("Language", "sub"))
@@ -369,6 +378,14 @@ class VoiceoverCreator(QWidget):
             vs = tts.voices_for(lang)
         except Exception:
             vs = []
+        try:
+            from .characters import all_characters
+
+            for ch in all_characters():
+                if ch.voice:
+                    self.voice.addItem(f"◆ {ch.name} · {ch.gender}, {ch.country} · character", f"char:{ch.id}")
+        except Exception:  # noqa: BLE001
+            pass
         for x in vs:
             tag = {"my": "your voice", "cb": "expressive", "az": "Azure", "el": "ElevenLabs", "hd": "HD"}.get(
                 x.engine, "studio")
@@ -379,7 +396,10 @@ class VoiceoverCreator(QWidget):
                 self.voice.setCurrentIndex(i)
         if not vs:
             self.voice.addItem("No voices for this language yet — download a voice pack in Voice Studio", "")
-        self.paint_hd()
+        try:
+            self.paint_hd()
+        except Exception:  # noqa: BLE001 - never block the page over the HD-voice status line
+            pass
 
     def fill_styles(self):
         from .voiceover import styles
@@ -528,6 +548,32 @@ class VoiceoverCreator(QWidget):
         self.fill_recent()
         self.log.emit(f"Voiceover ready: {res.get('folder')}")
         self.out_music.on_play()
+
+    def edit_pronunciations(self):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+        from .voiceover import pronunciations, save_pronunciations
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Pronunciations")
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(_label("One per line:  word = how to say it   (e.g.  DDL = D D L,  Rakschit = Rak-shit)", "hint",
+                             wrap=True))
+        ed = QPlainTextEdit("\n".join(f"{k} = {v}" for k, v in pronunciations().items()))
+        ed.setMinimumSize(420, 260)
+        lay.addWidget(ed)
+        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() == QDialog.Accepted:
+            d = {}
+            for ln in ed.toPlainText().splitlines():
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    d[k.strip()] = v.strip()
+            save_pronunciations(d)
+            self.status.setText(f"{len(d)} pronunciation(s) saved — used in every voiceover.")
 
     # ------------------------------------------------------------ 3.8: lanes
     def _bg(self, fn, then, title: str = ""):

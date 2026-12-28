@@ -37,13 +37,13 @@ FISH_LANGS = set(QWEN_LANGS) | {"hi", "ar", "nl", "pl", "tr", "id", "vi", "th", 
                                 "ms", "bg", "hr", "sk", "sl", "et", "lv", "lt", "ca"}
 
 ENGINES = {
-    "fish": {"label": "Fish Audio S2 Pro", "mac": "mlx-community/fish-audio-s2-pro", "torch": "", "gb": 11,
+    "fish": {"label": "Fish Audio S2 Pro", "mlx": "mlx-community/fish-audio-s2-pro", "torch": "", "gb": 11,
              "licence": "Fish Audio Research Licence (internal use)"},
-    "qwen-custom": {"label": "Qwen3-TTS CustomVoice 1.7B", "mac": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
+    "qwen-custom": {"label": "Qwen3-TTS CustomVoice 1.7B", "mlx": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
                     "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "gb": 2.5, "licence": "Apache-2.0"},
-    "qwen-design": {"label": "Qwen3-TTS VoiceDesign 1.7B", "mac": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
+    "qwen-design": {"label": "Qwen3-TTS VoiceDesign 1.7B", "mlx": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
                     "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "gb": 4.3, "licence": "Apache-2.0"},
-    "qwen-base": {"label": "Qwen3-TTS Base 1.7B (cloning)", "mac": "", "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+    "qwen-base": {"label": "Qwen3-TTS Base 1.7B (cloning)", "mlx": "", "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
                   "gb": 4.3, "licence": "Apache-2.0"},
 }
 

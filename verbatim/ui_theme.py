@@ -151,7 +151,7 @@ QMainWindow, QWidget#root, QWidget#content, QDialog, QDialog#editor, QMessageBox
 QWidget#sidebar {{ background:{t['side']}; border-right:1px solid {t['border']}; }}
 QWidget#playerBar {{ background:{t['player']}; border-top:1px solid {t['border']}; }}
 QToolTip {{ background:{t['card2']}; color:{t['ink']}; border:1px solid {t['border']}; padding:6px 9px; border-radius:8px; }}
-QFrame#card {{ background:{t['card']}; border:1px solid {t['border']}; border-radius:16px; }}
+QFrame#card, QFrame#rightPanel {{ background:{t['card']}; border:1px solid {t['border']}; border-radius:16px; }}
 QFrame#card2 {{ background:{t['card2']}; border:1px solid {t['border']}; border-radius:14px; }}
 QFrame#tile {{ background:{t['card']}; border:1px solid {t['border']}; border-radius:18px; }}
 QFrame#tile:hover {{ border-color:{acc}; }}
@@ -191,7 +191,8 @@ QPushButton#navItem {{ background:transparent; border:0; border-radius:10px; tex
   color:{t['sub']}; font-size:13px; font-weight:600; }}
 QPushButton#navItem:hover {{ background:{t['hover']}; color:{t['ink']}; }}
 QPushButton#navItem:checked {{ background:{t['soft']}; color:{t['ink']}; }}
-QPushButton#chapter {{ background:transparent; border:0; border-radius:16px; padding:6px 14px; color:{t['sub']}; font-weight:600; }}
+QPushButton#chapter {{ background:transparent; border:0; border-radius:12px; padding:3px 10px; color:{t['sub']}; font-weight:600;
+  font-size:12px; min-height:22px; }}
 QPushButton#chapter:hover {{ background:{t['hover']}; color:{t['ink']}; }}
 QPushButton#chapter:checked {{ background:{t['ink']}; color:{t['bg']}; }}
 QPushButton#pillBtn {{ border-radius:18px; padding:0 16px; min-height:36px; max-height:36px; font-weight:700; }}
@@ -235,6 +236,15 @@ QPushButton#listRow:hover {{ background:{t['hover']}; }}
 QFrame#lane {{ background:{t['card2']}; border:1px solid {t['border']}; border-radius:12px; }}
 QFrame#lane[muted="true"] {{ background:{t['card']}; }}
 QLabel#laneTag {{ font-size:11px; font-weight:800; letter-spacing:1px; color:{acc}; }}
+QFrame#segBarSmall {{ background:{t['seg']}; border:1px solid {t['border']}; border-radius:10px; }}
+QPushButton#segSmall {{ background:transparent; border:0; border-radius:7px; padding:4px 6px; color:{t['sub']};
+  font-weight:600; font-size:11.5px; min-height:20px; }}
+QPushButton#segSmall:checked {{ background:{t['card']}; color:{t['ink']}; border:1px solid {t['border']}; }}
+QFrame#rightPanel QLabel {{ font-size:12px; }}
+QFrame#rightPanel QComboBox, QFrame#rightPanel QLineEdit, QFrame#rightPanel QSpinBox {{ font-size:12px; min-height:24px; }}
+QFrame#rightPanel QCheckBox {{ font-size:12px; }}
+QSplitter::handle {{ background:transparent; }}
+QSplitter::handle:hover {{ background:{t['hover']}; border-radius:4px; }}
 QPushButton#seg {{ background:transparent; border:0; border-radius:9px; padding:7px 10px; color:{t['sub']}; font-weight:600; }}
 QPushButton#seg:checked {{ background:{t['card']}; color:{t['ink']}; border:1px solid {t['border']}; }}
 QFrame#segBar {{ background:{t['seg']}; border-radius:12px; }}

@@ -533,8 +533,13 @@ class Window(QMainWindow):
         self.banner = self._banner()
         outer.addWidget(self.banner)
 
-        body = QHBoxLayout()
-        body.setSpacing(16)
+        from PySide6.QtWidgets import QSplitter
+
+        body = QSplitter(Qt.Horizontal)          # 3.9: drag the divider to resize the right panel
+        body.setObjectName("bodySplit")
+        body.setChildrenCollapsible(False)
+        body.setHandleWidth(10)
+        self.body_split = body
         self.right = self._right_panel()  # built first: pages mirror some of its controls
         self.pages = QStackedWidget()
         self.pages.addWidget(self._transcribe_page())   # 0
@@ -564,9 +569,9 @@ class Window(QMainWindow):
         self.pages.addWidget(self.home)
         self.creations = LibraryPage(self)               # 10
         self.pages.addWidget(self.creations)
-        from .gui_voiceover import VoiceoverCreator
+        from .gui_vostudio import VoiceoverStudio
 
-        self.vo = VoiceoverCreator(self)                 # 11
+        self.vo = VoiceoverStudio(self)                  # 11
         self.vo.log.connect(self.say)
         self.pages.addWidget(self.vo)
         from .gui_film import FeatureFilm
@@ -584,9 +589,18 @@ class Window(QMainWindow):
         self.learn = LearningPage(self)                  # 14
         self.learn.log.connect(self.say)
         self.pages.addWidget(self.learn)
-        body.addWidget(self.pages, 1)
+        from .gui_live import LivePage
+
+        self.live = LivePage(self)                       # 15
+        self.live.log.connect(self.say)
+        self.pages.addWidget(self.live)
+        body.addWidget(self.pages)
         body.addWidget(self.right)
-        outer.addLayout(body, 1)
+        body.setStretchFactor(0, 1)
+        body.setStretchFactor(1, 0)
+        body.setSizes([1000, 360])
+        self._restore_split(body, "split/body")
+        outer.addWidget(body, 1)
         from .gui_player import PlayerBar
 
         self.player = PlayerBar(self)
@@ -690,7 +704,8 @@ class Window(QMainWindow):
     PAGES = {  # key: (title, tagline)
         "home": ("Home", "What do you want to make today?"),
         "transcribe": ("Transcribe", "Every word, on the record — batch videos and audio to exact text."),
-        "voiceover": ("Voiceover", "Write a script. Get the voice alone, and the voice with music."),
+        "live": ("Live Call", "Record a call, read it live, and share a re-checked transcript."),
+        "voiceover": ("Voiceover Studio", "Scripts, dialogues and characters — voice alone, or with music, beats and SFX."),
         "voice": ("Voice Studio", "Translate, direct and perform with your consented voices."),
         "music": ("Music", "Write it, cast the singers, own the song."),
         "video": ("Video Localise", "One video in, every language out — subtitles and original music kept."),
@@ -723,27 +738,24 @@ class Window(QMainWindow):
             b.setChecked(False)
         self.nav_group.setExclusive(True)
         idx = {"voice": 6, "music": 7, "video": 8, "home": 9, "library": 10, "voiceover": 11, "film": 12,
-               "extract": 13, "learn": 14}[key]
-        if key == "voice":
-            self.voice.refresh_sources()
-        elif key == "music":
-            self.music.refresh_library()
-            self.music.fill_engines()
-        elif key == "video":
-            self.video.refresh()
-        elif key == "home":
-            self.home.refresh()
-        elif key == "library":
-            self.creations.reload()
-        elif key == "voiceover":
-            self.vo.refresh()
-        elif key == "film":
-            self.film.refresh()
-        elif key == "extract":
-            self.extract.refresh()
-        elif key == "learn":
-            self.learn.refresh()
+               "extract": 13, "learn": 14, "live": 15}[key]
+        refresh = {"voice": lambda: self.voice.refresh_sources(),
+                   "music": lambda: (self.music.refresh_library(), self.music.fill_engines()),
+                   "video": lambda: self.video.refresh(), "home": lambda: self.home.refresh(),
+                   "library": lambda: self.creations.reload(), "voiceover": lambda: self.vo.refresh(),
+                   "film": lambda: self.film.refresh(), "extract": lambda: self.extract.refresh(),
+                   "learn": lambda: self.learn.refresh(), "live": lambda: self.live.refresh()}.get(key)
+        # 3.9: switch first, refresh after — a failing refresh must never leave you stuck on the old page
         self.pages.setCurrentIndex(idx)
+        self.set_masthead(key)
+        if refresh:
+            try:
+                refresh()
+            except Exception as exc:  # noqa: BLE001
+                import traceback
+
+                traceback.print_exc()
+                self.say(f"{self.PAGES.get(key, (key,))[0]}: part of the page could not load — {exc}")
         self.set_masthead(key)
 
     def _job_finished_soon(self):
@@ -862,9 +874,37 @@ class Window(QMainWindow):
         dz.addWidget(fold, 0, Qt.AlignHCenter)
         dz.addStretch(1)
         self.drop.extras = [badge, o, fold]
-        v.addWidget(self.drop, 5)
-        v.addWidget(self._files_card(), 6)
+        from PySide6.QtWidgets import QSplitter
+
+        sp = QSplitter(Qt.Vertical)              # 3.9: drag the divider — the files list below follows
+        sp.setObjectName("queueSplit")
+        sp.setChildrenCollapsible(False)
+        sp.setHandleWidth(10)
+        self.drop.setMinimumHeight(120)
+        sp.addWidget(self.drop)
+        files = self._files_card()
+        files.setMinimumHeight(160)
+        sp.addWidget(files)
+        sp.setStretchFactor(0, 4)
+        sp.setStretchFactor(1, 6)
+        sp.setSizes([300, 460])
+        self._restore_split(sp, "split/queue")
+        self.queue_split = sp
+        v.addWidget(sp, 1)
         return w
+
+    def _restore_split(self, sp, key: str):
+        """Remember where the user dragged each divider (per computer)."""
+        from PySide6.QtCore import QSettings
+
+        st = QSettings("Infinite Story", "VERBATIM")
+        val = st.value(key)
+        if val is not None:
+            try:
+                sp.restoreState(val)
+            except Exception:
+                pass
+        sp.splitterMoved.connect(lambda *_: st.setValue(key, sp.saveState()))
 
     def _files_card(self):
         c = card()
@@ -1250,11 +1290,14 @@ class Window(QMainWindow):
     # ------------------------------------------------------------------ right panel
     def _right_panel(self):
         c = card()
-        c.setFixedWidth(410)
+        c.setObjectName("rightPanel")
+        c.setMinimumWidth(300)
+        c.setMaximumWidth(640)
         v = QVBoxLayout(c)
-        v.setContentsMargins(18, 18, 18, 18)
-        v.setSpacing(12)
+        v.setContentsMargins(14, 14, 14, 14)
+        v.setSpacing(10)
         seg = QFrame()
+        seg.setObjectName("segBarSmall")
         seg.setObjectName("segBar")
         sl = QHBoxLayout(seg)
         sl.setContentsMargins(4, 4, 4, 4)
@@ -1262,7 +1305,7 @@ class Window(QMainWindow):
         self.tab_group = QButtonGroup(self)
         for i, name in enumerate(self.TABS):
             b = QPushButton(name)
-            b.setObjectName("seg")
+            b.setObjectName("segSmall")
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
             self.tab_group.addButton(b, i)

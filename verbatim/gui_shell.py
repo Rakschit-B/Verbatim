@@ -175,6 +175,7 @@ class JobsPopup(QFrame):
 NAV = [  # key, label, glyph, section
     ("home", "Home", "home", ""),
     ("transcribe", "Transcribe", "quotes", "CREATE"),
+    ("live", "Live Call", "broadcast", ""),
     ("voiceover", "Voiceover", "mic_on", ""),
     ("voice", "Voice Studio", "voice", ""),
     ("music", "Music", "music", ""),
@@ -579,6 +580,7 @@ class HomePage(QWidget):
         grid = QGridLayout()
         grid.setSpacing(14)
         tiles = [("quotes", "Transcribe", "Batch videos and audio to exact, speaker-labelled text.", "transcribe"),
+                 ("broadcast", "Live call", "Record a call, caption it live, share a re-checked transcript.", "live"),
                  ("mic_on", "Voiceover", "Script in — voice only, or voice with music.", "voiceover"),
                  ("music", "Make a song", "Write lyrics, pick singers — male, female, duet, chorus.", "music"),
                  ("voice", "Clone & direct voices", "Your consented voices, translated and performed.", "voice"),
