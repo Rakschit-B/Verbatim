@@ -72,6 +72,9 @@ class MusicRequest:
     cast: bool = True                 # enforce the singer of each section after generation (casting.py)
     learned: list = field(default_factory=list)  # style words added from your taste
     human_feel: bool = True           # 3.10: natural vocal phrasing, breaths, dynamics
+    my_sound: str = ""                # 3.11: id of a trained "My sound" (your own LoRA)
+    sound_strength: float = 0.9       # 3.11: how strongly your sound steers the song (0–1.2)
+    master_like: str = ""             # 3.11: id of a sound whose recording style the master matches
 
 
 def to_engine(r: MusicRequest, project_root: str, out_dir: str) -> dict:
@@ -86,9 +89,19 @@ def to_engine(r: MusicRequest, project_root: str, out_dir: str) -> dict:
         caption += ", expressive human vocal, natural phrasing with breaths, dynamic rise and fall, live feel"
     elif human and instrumental and "live" not in caption.lower():
         caption += ", played by real musicians, natural dynamics, slight timing feel"
+    lora, sound = "", None
+    if getattr(r, "my_sound", ""):
+        from . import mysound
+
+        sound = mysound.get(r.my_sound)
+        if sound and sound.lora and Path(sound.lora).exists():
+            lora = sound.lora
+            model = MODELS["turbo"][0]            # the sound was trained on the turbo model
+            caption = f"{sound.trigger}, {caption}" if sound.trigger not in caption else caption
     if r.exclude.strip():
         caption += f". Avoid: {r.exclude.strip()}"
     req = {
+        "lora": lora, "lora_scale": float(getattr(r, "sound_strength", 0.9)) if lora else 1.0,
         "project_root": project_root, "dit_model": model, "out_dir": out_dir,
         "lm_model": "acestep-5Hz-lm-0.6B" if (r.mode == "simple" or r.variety > 0 or not r.bpm) else "",
         "task_type": {"cover": "cover", "repaint": "repaint", "extend": "complete"}.get(r.mode, "text2music"),
@@ -96,7 +109,7 @@ def to_engine(r: MusicRequest, project_root: str, out_dir: str) -> dict:
         "instrumental": instrumental, "vocal_language": "unknown" if instrumental else r.language,
         "bpm": r.bpm, "keyscale": r.key, "timesignature": r.time_signature,
         "duration": float(r.duration) if r.duration else -1.0,
-        "inference_steps": 32 if r.max_mode else 8, "shift": 3.0 if not r.max_mode else 1.0,
+        "inference_steps": 32 if r.max_mode and not lora else 8, "shift": 3.0 if not r.max_mode or lora else 1.0,
         "guidance_scale": 3.0 + 9.0 * r.style_influence / 100,
         "lm_temperature": 0.4 + 0.9 * r.weirdness / 100, "lm_cfg_scale": 1.0 + 2.5 * r.style_influence / 100,
         "use_cot_caption": r.variety > 0, "use_cot_metas": not (r.bpm and r.key),
@@ -261,7 +274,18 @@ def master(src: Path, stem: Path, r: MusicRequest) -> dict:
     from .voicelab import decode
 
     a = decode(src, SR, 2)
-    a = loudness_normalise(a, float(r.master_lufs))
+    prof = {}
+    if getattr(r, "master_like", ""):
+        from . import mysound
+
+        snd = mysound.get(r.master_like)
+        prof = snd.profile if snd else {}
+    if prof:
+        from .mysound import apply_recording_style
+
+        a = apply_recording_style(a, prof, sr=SR)      # tone, width and loudness of your own recordings
+    else:
+        a = loudness_normalise(a, float(r.master_lufs))
     stem.parent.mkdir(parents=True, exist_ok=True)
     wav = stem.with_suffix(".wav")
     write_stereo_wav(wav, a)

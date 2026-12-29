@@ -396,6 +396,33 @@ class MusicStudio(QWidget):
         self.seed.setSpecialValueText("Random")
         qrow.addWidget(self.seed)
         v.addLayout(qrow)
+        # 3.11 My sound: your own trained sound + your recording style
+        mrow = QHBoxLayout()
+        mrow.addWidget(_label("My sound", "sub"))
+        self.sound = QComboBox()
+        self.sound.setToolTip("A sound VERBATIM learned from your own / your team's songs — your singing, drums, "
+                              "guitars and arrangement habits")
+        self.sound.currentIndexChanged.connect(self._sound_changed)
+        mrow.addWidget(self.sound, 1)
+        self.sound_strength = QSlider(Qt.Horizontal)
+        self.sound_strength.setRange(30, 120)
+        self.sound_strength.setValue(90)
+        self.sound_strength.setFixedWidth(110)
+        self.sound_strength.setToolTip("How strongly your sound steers the song")
+        mrow.addWidget(self.sound_strength)
+        self.master_like = QCheckBox("Master like our recordings")
+        self.master_like.setToolTip("Match the tone, stereo width and loudness of the songs this sound was "
+                                    "learned from (works even before training)")
+        mrow.addWidget(self.master_like)
+        tb = QPushButton("  Train my sound…")
+        tb.setObjectName("ghost")
+        tb.setIcon(th.icon("sparkle", _t()["ink"], 15))
+        tb.clicked.connect(self.train_sound)
+        mrow.addWidget(tb)
+        v.addLayout(mrow)
+        self.sound_note = _label("", "hint", wrap=True)
+        v.addWidget(self.sound_note)
+        self.fill_sounds()
         v.addStretch()
         sc.setWidget(inner)
         outer.addWidget(sc, 1)
@@ -697,6 +724,7 @@ class MusicStudio(QWidget):
                                key=self.key.currentData() or "", duration=float(self.duration.value()),
                                takes=self.takes.value(), seed=self.seed.value(), exclude=avoid,
                                max_mode=self.max_mode.isChecked(), human_feel=self.human.isChecked(), sheet={} if inst else sheet.as_dict(),
+                               **self._sound_fields(),
                                cast=self.cast.isChecked() and not inst, learned=learned, **ref)
 
     def _reference_fields(self) -> dict:
@@ -960,3 +988,153 @@ class MusicStudio(QWidget):
         i = self.w.vo.songs.findData((it.get("files") or {}).get("wav", ""))
         if i >= 0:
             self.w.vo.songs.setCurrentIndex(i)
+
+
+
+# ====================================================================== 3.11 My sound
+def _sound_methods():
+    def fill_sounds(self):
+        from . import mysound
+
+        cur = self.sound.currentData()
+        self.sound.blockSignals(True)
+        self.sound.clear()
+        self.sound.addItem("Off — the model's own sound", "")
+        for snd in mysound.all_sounds():
+            state = {"ready": "trained ✓", "training": "training…", "failed": "training failed"}.get(
+                snd.status, "recording style only — not trained yet")
+            self.sound.addItem(f"{snd.name} · {len(snd.songs)} songs · {state}", snd.id)
+        i = self.sound.findData(cur) if cur else 0
+        self.sound.setCurrentIndex(max(0, i))
+        self.sound.blockSignals(False)
+        self._sound_changed()
+
+    def _sound_changed(self, *_):
+        from . import mysound
+
+        snd = mysound.get(self.sound.currentData() or "")
+        self.sound_strength.setEnabled(bool(snd and snd.status == "ready"))
+        self.master_like.setEnabled(bool(snd and snd.profile))
+        if not snd:
+            self.sound_note.setText("")
+        elif snd.status == "ready":
+            self.sound_note.setText(f"Your sound “{snd.name}” steers every take (trained {snd.trained}).")
+        elif snd.status == "failed":
+            self.sound_note.setText(f"Training did not finish: {snd.note[-160:]} — press Train my sound to retry.")
+        else:
+            self.sound_note.setText("Not trained yet — only “Master like our recordings” applies. Press Train my "
+                                    "sound to teach the model your playing and singing.")
+
+    def _sound_fields(self) -> dict:
+        from . import mysound
+
+        sid = self.sound.currentData() or ""
+        snd = mysound.get(sid) if sid else None
+        return {"my_sound": sid if snd and snd.status == "ready" else "",
+                "sound_strength": self.sound_strength.value() / 100,
+                "master_like": sid if snd and self.master_like.isChecked() else ""}
+
+    def train_sound(self):
+        from PySide6.QtWidgets import QListWidget
+
+        from . import mysound
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Train my sound")
+        dlg.resize(620, 520)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(_label("Teach VERBATIM your music", "h2"))
+        lay.addWidget(_label("Add 4–10 of your own or your team's finished songs in one style. VERBATIM learns the "
+                             "singing, the grooves, the guitar and drum sounds and the mix, and every new song can "
+                             "then use it. Mixed songs with vocals work; stems work too.", "hint", wrap=True))
+        name = QLineEdit()
+        name.setPlaceholderText("Name, e.g. Infinite Story — live band")
+        lay.addWidget(name)
+        words = QLineEdit()
+        words.setPlaceholderText("Describe the style, e.g. Hindi indie rock, live drums, warm male vocal, clean "
+                                 "Strat guitar")
+        lay.addWidget(words)
+        files = QListWidget()
+        lay.addWidget(files, 1)
+        row = QHBoxLayout()
+        add = QPushButton("Add songs…")
+        rm = QPushButton("Remove")
+        row.addWidget(add)
+        row.addWidget(rm)
+        row.addStretch()
+        lay.addLayout(row)
+
+        def pick():
+            ps, _ = QFileDialog.getOpenFileNames(dlg, "Your songs", str(Path.home()),
+                                                 "Audio (*.wav *.mp3 *.flac *.m4a *.aac *.ogg *.aif *.aiff)")
+            for p in ps:
+                files.addItem(p)
+        add.clicked.connect(pick)
+        rm.clicked.connect(lambda: [files.takeItem(files.row(i)) for i in files.selectedItems()])
+        vocals = QCheckBox("The songs have vocals (VERBATIM writes down the lyrics to learn the singing)")
+        vocals.setChecked(True)
+        lay.addWidget(vocals)
+        rights = QCheckBox("These are our own recordings, or we hold the rights to train on them")
+        lay.addWidget(rights)
+        epochs = QSpinBox()
+        epochs.setRange(10, 200)
+        epochs.setValue(60)
+        er = QHBoxLayout()
+        er.addWidget(_label("Training rounds", "sub"))
+        er.addWidget(epochs)
+        eta = _label("", "hint")
+        er.addWidget(eta, 1)
+        lay.addLayout(er)
+        now = QCheckBox("Start training now (otherwise only the recording style is saved)")
+        now.setChecked(True)
+        lay.addWidget(now)
+
+        def upd():
+            n = max(1, files.count())
+            fake = mysound.Sound("x", "x", songs=[{}] * n)
+            mins, where = mysound.estimate_minutes(fake, epochs.value())
+            eta.setText(f"≈ {int(mins // 60)} h {int(mins % 60)} min on {where}")
+        epochs.valueChanged.connect(upd)
+        files.model().rowsInserted.connect(upd)
+        upd()
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Learn my sound")
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        paths = [files.item(i).text() for i in range(files.count())]
+        if not paths or not rights.isChecked() or not name.text().strip():
+            QMessageBox.information(self, "Train my sound", "Add songs, a name, and tick the rights box.")
+            return
+        settings, nm, wd, voc, ep, go = (self.w.s, name.text().strip(), words.text(), vocals.isChecked(),
+                                         epochs.value(), now.isChecked())
+
+        def work(progress):
+            snd = mysound.create(nm, paths, wd, voc, True, progress)
+            if voc:
+                mysound.transcribe_lyrics(snd, settings, progress)
+            if go:
+                snd = mysound.train(snd, progress, epochs=ep)
+            return snd
+
+        def done(snd, err):
+            self.finish()
+            self.fill_sounds()
+            if err:
+                QMessageBox.warning(self, "Train my sound", err[-600:])
+                return
+            i = self.sound.findData(snd.id)
+            if i >= 0:
+                self.sound.setCurrentIndex(i)
+            self.status.setText(f"“{snd.name}” is ready." if snd.status == "ready" else
+                                f"“{snd.name}” saved — recording style ready, train it any time.")
+
+        self.run(work, done, f"Learning the sound “{nm}”…")
+
+    return fill_sounds, _sound_changed, _sound_fields, train_sound
+
+
+for _f in _sound_methods():
+    setattr(MusicStudio, _f.__name__, _f)

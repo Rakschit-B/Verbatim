@@ -76,6 +76,8 @@ class VoiceJob:
     paragraph_ends: list = field(default_factory=list)   # script jobs: line indexes that end a paragraph
     natural: float = 0.7                           # 3.10 natural delivery: phrase pauses + intonation (0 = off)
     breaths: bool = True                           # 3.10 soft breaths before longer pauses
+    style: str = ""                                # 3.11 delivery style id (prosody.py): pace, pauses, melody
+    flow: bool = True                              # 3.11 HD voices read whole passages, not sentence by sentence
     duration: float = 0.0
     created: str = ""
     updated: str = ""
@@ -278,6 +280,72 @@ def _trim(a: np.ndarray, thr: float = 0.01) -> np.ndarray:
     return a[s:e]
 
 
+
+FLOW_CHARS = 280          # an HD engine reads up to this much in one breath of context
+
+
+def _pace(a: np.ndarray, pacer) -> np.ndarray:
+    """Stretch an HD read toward the delivery style's speaking rate (pitch unchanged)."""
+    from .prosody import time_stretch
+
+    return time_stretch(a, pacer.factor(a, SR)).astype(np.float32)
+
+
+def _flow_groups(job: "VoiceJob", sid_of) -> list[list[int]]:
+    """Consecutive script lines that an HD voice should read as one passage (same voice and emotion, same
+    paragraph). A model that sees the whole passage phrases it like a person; sentence-by-sentence reads
+    are what make AI voiceovers sound like a list."""
+    groups: list[list[int]] = []
+    cur: list[int] = []
+    chars = 0
+    for k, ln in enumerate(job.lines):
+        sid = sid_of(ln) if ln.text.strip() else ""
+        ok = job.sequential and job.flow and str(sid).startswith("hd:") and not ln.take
+        if cur and ok:
+            prev = job.lines[cur[-1]]
+            strong = {"whisper", "excited", "angry", "sad", "urgent"}
+            emo_ok = (prev.emotion or "") == (ln.emotion or "") or not ({prev.emotion, ln.emotion} & strong)
+            same = (sid_of(prev) == sid and emo_ok
+                    and (cur[-1] not in job.paragraph_ends) and chars + len(ln.text) <= FLOW_CHARS
+                    and len(cur) < 5 and abs((prev.pace or 1) - (ln.pace or 1)) < 1e-3)
+            if same:
+                cur.append(k)
+                chars += len(ln.text) + 1
+                continue
+        if cur:
+            groups.append(cur)
+        cur, chars = ([k], len(ln.text)) if ok else ([], 0)
+        if not ok:
+            groups.append([k])
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _split_points(a: np.ndarray, texts: list[str]) -> list[int]:
+    """Where each sentence of a passage ends inside its audio: at the quietest 10 ms near the point the
+    character count predicts."""
+    total = sum(len(t) for t in texts) or 1
+    hop = int(0.01 * SR)
+    n = len(a) // hop
+    if n < 3:
+        return [len(a)] * len(texts)
+    env = np.sqrt(np.mean(a[:n * hop].reshape(n, hop) ** 2, 1) + 1e-12)
+    env = np.convolve(env, np.ones(5) / 5, mode="same")
+    pts, acc, last = [], 0, 0
+    for t in texts[:-1]:
+        acc += len(t)
+        guess = int(n * acc / total)
+        lo, hi = max(last + 20, guess - 60), min(n - 20, guess + 60)
+        if hi <= lo:
+            pts.append(max(last + 1, min(n - 1, guess)) * hop)
+        else:
+            j = lo + int(np.argmin(env[lo:hi]))
+            pts.append(j * hop)
+            last = j
+    return pts + [len(a)]
+
+
 def render(job: VoiceJob, synth, progress=None, mix: bool = True, video: bool = True) -> dict:
     """Speak every line in its slot, then write voice track, mix, video and subtitles."""
     from .tts import default_voices
@@ -288,15 +356,33 @@ def render(job: VoiceJob, synth, progress=None, mix: bool = True, video: bool = 
     track = np.zeros(int(dur * SR) + SR * 10, dtype=np.float32)
     prev_end = 0.0
     n = len(job.lines)
+
+    def sid_of(ln):
+        return ln.voice or job.voices.get(ln.speaker) or defaults.get(ln.speaker, "")
+
+    style = None
+    if getattr(job, "style", ""):
+        from . import prosody
+
+        style = prosody.get(job.style)
+    pacer = None
+    if style is not None:
+        from .prosody import PaceTracker
+
+        pacer = PaceTracker(style)
+    groups = _flow_groups(job, sid_of) if job.sequential else [[k] for k in range(n)]
+    head_of = {g[0]: g for g in groups}
+    skip: set[int] = set()
     for k, ln in enumerate(job.lines):
+        if k in skip:
+            continue
         if progress:
             progress(k / max(1, n), f"Voicing line {k + 1} of {n}")
         if not ln.text.strip():
             ln.fit, ln.spoken = "no translation", 0.0
             continue
-        sid = job.voices.get(ln.speaker) or defaults.get(ln.speaker, "")
-        if ln.voice:
-            sid = ln.voice
+        sid = sid_of(ln)
+        group = head_of.get(k, [k])
         if job.sequential:   # script voiceover: follow on with a natural pause
             from .music import BedSettings
 
@@ -304,9 +390,16 @@ def render(job: VoiceJob, synth, progress=None, mix: bool = True, video: bool = 
                 start = BedSettings.from_dict(job.music).intro_s if job.music.get("file") else 0.3
             else:
                 para = (k - 1) in job.paragraph_ends
-                pause = 0.45 + ((0.95 if job.music.get("file") else 0.35) if para else 0.0)  # music breathes
-                if ln.emotion in ("calm", "inspiring", "sad", "whisper"):
-                    pause += 0.2
+                if style is not None:
+                    from .prosody import paragraph_pause, sentence_pause
+
+                    pause = paragraph_pause(style) if para else sentence_pause(style, ln.emotion or "", seed=k)
+                    if para and job.music.get("file"):
+                        pause += 0.5
+                else:
+                    pause = 0.45 + ((0.95 if job.music.get("file") else 0.35) if para else 0.0)  # music breathes
+                    if ln.emotion in ("calm", "inspiring", "sad", "whisper"):
+                        pause += 0.2
                 start = prev_end + pause
             slot = 1e9
         else:
@@ -316,9 +409,43 @@ def render(job: VoiceJob, synth, progress=None, mix: bool = True, video: bool = 
         from .direction import info as _emo
 
         dirn = {"emotion": ln.emotion or "neutral", "intensity": ln.intensity, "emphasis": ln.emphasis}
+        if style is not None:
+            from .prosody import fish_tag
+
+            dirn.update(instruct=style.instruct, style_tag=fish_tag(style), pause_scale=style.pause_med / 0.42)
         base = job.speed * (ln.pace or 1.0) * (_emo(ln.emotion)["pace"] if ln.emotion else 1.0)
         speed = base
+        if len(group) > 1:                       # 3.11 flow: one passage, one performance
+            texts = [job.lines[g].text.strip() for g in group]
+            passage = Line(ln.i, ln.start, ln.end, ln.speaker, " ".join(job.lines[g].source for g in group),
+                           text=" ".join(texts), emotion=ln.emotion, intensity=ln.intensity,
+                           emphasis=ln.emphasis, pace=ln.pace)
+            a = _trim(_speak_cached(job, synth, passage, sid, speed, dirn))
+            if pacer is not None:
+                a = _pace(a, pacer)
+            cuts = _split_points(a, texts)
+            t0 = 0
+            for g, cut in zip(group, cuts):
+                sub = job.lines[g]
+                sub.start, sub.end = round(start + t0 / SR, 3), round(start + cut / SR, 3)
+                sub.speed, sub.spoken, sub.fit = round(speed, 2), round((cut - t0) / SR, 2), "ok · read as one passage"
+                t0 = cut
+            skip.update(group[1:])
+            need = len(a) / SR
+            i0 = int(start * SR)
+            if i0 + len(a) > len(track):
+                track = np.concatenate([track, np.zeros(i0 + len(a) - len(track) + SR, dtype=np.float32)])
+            track[i0:i0 + len(a)] += a
+            prev_end = start + need
+            continue
+        if pacer is not None and not str(sid).startswith("hd:") and pacer.samples:
+            speed = base / pacer.factor(np.zeros(0, np.float32), SR)   # stock engines: steer by speed
         a = _trim(_speak_cached(job, synth, ln, sid, speed, dirn))
+        if pacer is not None:
+            if str(sid).startswith("hd:"):
+                a = _pace(a, pacer)
+            else:
+                pacer.factor(a, SR)
         need = len(a) / SR
         for _ in range(3):  # speed up until it fits (speech rate is not exactly proportional to the setting)
             if need <= slot or slot <= 0.3 or speed >= base * MAX_SPEEDUP - 1e-3:
@@ -374,8 +501,11 @@ def _speak_cached(job: VoiceJob, synth, ln: Line, sid, speed: float, dirn: dict)
     nat = float(getattr(job, "natural", 0.0) or 0.0)
     if job.clone_engine == "elevenlabs" and str(sid).startswith("my:"):
         nat = 0.0                                  # ElevenLabs v3 already performs pauses and intonation
+    if str(sid).startswith("hd:"):
+        nat = 0.0                                  # 3.11: HD models phrase whole passages better than we can
     key = json.dumps([ln.text, job.tgt_lang, str(sid), round(float(speed), 3), dirn, job.quality, job.clone_engine,
-                      job.eleven_model, ln.take] + ([round(nat, 2), bool(job.breaths)] if nat else []),
+                      job.eleven_model, ln.take] + ([round(nat, 2), bool(job.breaths)] if nat else [])
+                     + ([dirn.get("instruct", ""), dirn.get("style_tag", "")] if dirn.get("instruct") else []),
                      ensure_ascii=False, sort_keys=True)
     h = hashlib.sha1(key.encode()).hexdigest()[:16]
     cache = job.path.parent / ".takes" / job.stem
@@ -393,7 +523,8 @@ def _speak_cached(job: VoiceJob, synth, ln: Line, sid, speed: float, dirn: dict)
             from .humanize import assemble
 
             a = assemble(lambda t, sp: synth.speak(t, job.tgt_lang, sid, sp, dirn), ln.text, speed,
-                         dirn.get("emotion", ""), nat, bool(job.breaths), trim=_trim)
+                         dirn.get("emotion", ""), nat, bool(job.breaths), trim=_trim,
+                         pause_scale=float(dirn.get("pause_scale", 1.0)))
         else:
             a = synth.speak(ln.text, job.tgt_lang, sid, speed, dirn)
     finally:

@@ -188,7 +188,7 @@ def contour(a: np.ndarray, kind: str, idx: int, n: int, amount: float = 1.0) -> 
 
 # ------------------------------------------------------------------ the whole line
 def assemble(speak, text: str, speed: float, emotion: str = "", amount: float = 0.7,
-             breaths: bool = True, trim=None) -> np.ndarray:
+             breaths: bool = True, trim=None, pause_scale: float = 1.0) -> np.ndarray:
     """speak(text, speed) → audio for one phrase. Returns the line with natural pauses, breaths and contour."""
     ps = phrases(text)
     if len(ps) <= 1 and amount <= 0:
@@ -202,7 +202,7 @@ def assemble(speak, text: str, speed: float, emotion: str = "", amount: float = 
         a = contour(a, kind, i, n, amount)
         out.append(np.asarray(a, dtype=np.float32))
         if i < n - 1:
-            p = pause_for(kind, emotion, amount, t)
+            p = pause_for(kind, emotion, amount, t) * float(np.clip(pause_scale, 0.5, 2.5))
             gap = np.zeros(int(p * SR), dtype=np.float32)
             if breaths and p >= 0.38 and emotion != "whisper":
                 b = breath(min(0.32, p * 0.6), seed=i + len(t))

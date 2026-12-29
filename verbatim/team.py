@@ -66,6 +66,9 @@ def export_pack(dest_dir: str | Path, person: str, output_dir: str | Path | None
             p = _data() / sub
             if p.exists():
                 z.write(p, name)
+        ds = _data() / "delivery" / "styles.json"
+        if ds.exists():
+            z.write(ds, "delivery/styles.json")            # 3.11 delivery styles (numbers only)
         styles = sorted((_data() / "voice_styles").glob("*.json"))
         for p in styles:
             z.write(p, f"voice_styles/{p.name}")
@@ -119,6 +122,7 @@ def merge(packs: list[str | Path], dest: str | Path, admin: str) -> Path:
     combined (latest wins on a clash), taste events concatenated, styles united."""
     dest = Path(dest)
     seen, items, chars, pron, styles, events, people = set(), [], {}, {}, {}, [], []
+    delivery: dict = {}
     with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
         for pk in packs:
             with zipfile.ZipFile(pk) as z:
@@ -145,6 +149,9 @@ def merge(packs: list[str | Path], dest: str | Path, admin: str) -> Path:
                     pron.update(json.loads(z.read("pronunciations.json")))
                 if "taste.json" in names:
                     events += json.loads(z.read("taste.json")).get("events", [])
+                if "delivery/styles.json" in names:
+                    for d in json.loads(z.read("delivery/styles.json")):
+                        delivery[d.get("id", "")] = d
                 for n in names:
                     if n.startswith("voice_styles/") and n.endswith(".json"):
                         styles[Path(n).name] = z.read(n)
@@ -153,6 +160,7 @@ def merge(packs: list[str | Path], dest: str | Path, admin: str) -> Path:
         out.writestr("learning/index.json", json.dumps(items, ensure_ascii=False, indent=1))
         out.writestr("characters/characters.json", json.dumps(list(chars.values()), ensure_ascii=False, indent=1))
         out.writestr("pronunciations.json", json.dumps(pron, ensure_ascii=False, indent=1))
+        out.writestr("delivery/styles.json", json.dumps(list(delivery.values()), ensure_ascii=False, indent=1))
         out.writestr("taste.json", json.dumps({"events": sorted(events, key=lambda e: e.get("t", 0))[-6000:]}))
         for n, data in styles.items():
             out.writestr(f"voice_styles/{n}", data)
@@ -205,6 +213,19 @@ def apply(pack: str | Path, output_dir: str | Path | None = None) -> dict:
             if n.startswith("voice_styles/") and n.endswith(".json") and not (sd / Path(n).name).exists():
                 (sd / Path(n).name).write_bytes(z.read(n))
                 added["styles"] += 1
+        if "delivery/styles.json" in names:
+            from . import prosody
+
+            have_ids = {x.id for x in prosody.mine()}
+            added["delivery"] = 0
+            for d in json.loads(z.read("delivery/styles.json")):
+                if d.get("id") and d["id"] not in have_ids:
+                    try:
+                        prosody.save(prosody.Style(**{k: v for k, v in d.items()
+                                                      if k in prosody.Style.__dataclass_fields__}))
+                        added["delivery"] += 1
+                    except TypeError:
+                        pass
         if "pronunciations.json" in names:
             from .voiceover import pronunciations, save_pronunciations
 

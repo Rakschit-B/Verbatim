@@ -285,7 +285,9 @@ class DialogueTab(QWidget):
                       music="generate" if self.mood.currentData() else "none", mood=self.mood.currentData() or "",
                       beats=self.beats.currentData() or "", sfx=self.sfx.currentData() or "",
                       natural=self.st.create.natural.value() / 100 if hasattr(self.st, "create") else 0.7,
-                      breaths=self.st.create.breaths.isChecked() if hasattr(self.st, "create") else True)
+                      breaths=self.st.create.breaths.isChecked() if hasattr(self.st, "create") else True,
+                      delivery=(self.st.create.delivery.currentData() or "") if hasattr(self.st, "create") else "",
+                      flow=self.st.create.flow.isChecked() if hasattr(self.st, "create") else True)
         out = self.st.w.s.output_dir
         self.go.setEnabled(False)
         self.bar.setVisible(True)

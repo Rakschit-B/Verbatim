@@ -177,6 +177,12 @@ def op_music(req: dict, rid):
     return generate(req, lambda f, m: send({"id": rid, "progress": f, "message": m}), _CACHE)
 
 
+def op_music_train(req: dict, rid):
+    from engines_music import train
+
+    return train(req, lambda f, m: send({"id": rid, "progress": f, "message": m}), _CACHE)
+
+
 # ---------------------------------------------------------------- lip-sync (Cloud GPU)
 def op_lipsync(req: dict, rid):
     """Re-time the mouths in `video` to `audio` with LatentSync 1.6 (Apache-2.0, ByteDance). NVIDIA GPU only.
@@ -220,7 +226,7 @@ def op_ping(req: dict, rid):
 
 OPS = {"ping": op_ping, "omnivoice": op_omnivoice, "openvoice_convert": op_openvoice_convert,
        "utmos": op_utmos, "emotion": op_emotion, "music": op_music, "lipsync": op_lipsync,
-       "hd_tts": op_hd_tts}
+       "hd_tts": op_hd_tts, "music_train": op_music_train}
 
 
 def main():

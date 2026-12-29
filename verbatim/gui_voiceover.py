@@ -8,7 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
                                QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
                                QSlider, QVBoxLayout, QWidget)
 
@@ -214,6 +215,33 @@ class VoiceoverCreator(QWidget):
         self.style_about = _label("", "hint", wrap=True)
         srow.addWidget(self.style_about, 1)
         v.addLayout(srow)
+        drow = QHBoxLayout()
+        drow.addWidget(_label("Delivery", "sub"))
+        self.delivery = QComboBox()
+        self.delivery.setToolTip("How the read is paced: speed, where and how long it pauses, how much the voice "
+                                 "rises and falls. Learned from recordings as numbers only — never the voice itself.")
+        self.delivery.currentIndexChanged.connect(self._delivery_about)
+        drow.addWidget(self.delivery, 1)
+        dl = QPushButton("  Learn delivery…")
+        dl.setObjectName("ghost")
+        dl.setIcon(th.icon("magic", _t()["ink"], 16))
+        dl.setToolTip("Measure the pacing, pauses and melody of a recording you have the right to use")
+        dl.clicked.connect(self.learn_delivery)
+        drow.addWidget(dl)
+        self.flow = QCheckBox("Read as passages")
+        self.flow.setChecked(True)
+        self.flow.setToolTip("HD voices read a whole paragraph at once, so sentences flow into each other like a "
+                             "person reading — instead of one sentence at a time")
+        drow.addWidget(self.flow)
+        self.match_btn = QPushButton("Design a matching voice…")
+        self.match_btn.setObjectName("ghost")
+        self.match_btn.setToolTip("Create an original HD voice whose character suits this delivery (Qwen3-TTS "
+                                  "VoiceDesign) — described in words, not copied from anyone")
+        self.match_btn.clicked.connect(lambda: self.design_voice(self._delivery_preset()))
+        drow.addWidget(self.match_btn)
+        v.addLayout(drow)
+        self.delivery_about = _label("", "hint", wrap=True)
+        v.addWidget(self.delivery_about)
         prow = QHBoxLayout()
         prow.addWidget(_label("Pace", "sub"))
         self.pace = QSlider(Qt.Horizontal)
@@ -234,8 +262,6 @@ class VoiceoverCreator(QWidget):
         self.natural.valueChanged.connect(lambda x: self.nat_lab.setText(f"{x} %"))
         prow.addWidget(self.natural, 1)
         prow.addWidget(self.nat_lab)
-        from PySide6.QtWidgets import QCheckBox
-
         self.breaths = QCheckBox("Breaths")
         self.breaths.setChecked(True)
         self.breaths.setToolTip("Soft breaths before a new thought, as a narrator takes them")
@@ -403,6 +429,7 @@ class VoiceoverCreator(QWidget):
                     self.voice.addItem(f"◆ {ch.name} · {ch.gender}, {ch.country} · character", f"char:{ch.id}")
         except Exception:  # noqa: BLE001
             pass
+        vs = sorted(vs, key=lambda x: 0 if x.engine == "hd" else 1)     # 3.11: the natural voices first
         for x in vs:
             tag = {"my": "your voice", "cb": "expressive", "az": "Azure", "el": "ElevenLabs", "hd": "HD"}.get(
                 x.engine, "studio")
@@ -411,6 +438,12 @@ class VoiceoverCreator(QWidget):
             i = self.voice.findData(cur)
             if i >= 0:
                 self.voice.setCurrentIndex(i)
+        elif vs and vs[0].engine == "hd":
+            self.voice.setCurrentIndex(self.voice.findData(vs[0].id))
+        try:
+            self.fill_delivery()
+        except Exception:  # noqa: BLE001
+            pass
         if not vs:
             self.voice.addItem("No voices for this language yet — download a voice pack in Voice Studio", "")
         try:
@@ -533,7 +566,8 @@ class VoiceoverCreator(QWidget):
                       pace=self.pace.value() / 100, music="file" if mfile else "generate", music_file=mfile,
                       mood=self.mood.currentData() or "", music_level=float(self.level.value()),
                       beats=self.beats.currentData() or "", sfx=self.sfx.currentData() or "",
-                      natural=self.natural.value() / 100, breaths=self.breaths.isChecked())
+                      natural=self.natural.value() / 100, breaths=self.breaths.isChecked(),
+                      delivery=self.delivery.currentData() or "", flow=self.flow.isChecked())
         out = self.w.s.output_dir
         from . import qt_workers
         from .gui_shell import track
@@ -772,8 +806,8 @@ class VoiceoverCreator(QWidget):
         self.hd_btn.setText("  HD voices ✓" if ok else "  Get HD voices…")
         self.design_btn.setVisible(hdvoice.engine_available("qwen-design"))
         self.design_btn.setEnabled(True)
-        self.hd_note.setText("" if ok else "Much more natural, expressive voices — large models that run on this "
-                                           "computer (one-time download).")
+        self.hd_note.setText("" if ok else "The stock voices are quick but sound read-aloud. For a human-sounding "
+                                           "voiceover get the HD voices (one-time download, runs on this computer).")
 
     def get_hd(self):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox
@@ -819,7 +853,7 @@ class VoiceoverCreator(QWidget):
                  self.status.setText("HD voices ready — they are at the top of the voice list.")),
                  "Downloading HD voices")
 
-    def design_voice(self):
+    def design_voice(self, preset: dict | None = None):
         from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout
 
         from . import hdvoice
@@ -840,6 +874,13 @@ class VoiceoverCreator(QWidget):
 
         for code in hdvoice.QWEN_LANGS:
             lang.addItem(LANG_NAMES.get(code, code), code)
+        if preset:
+            name.setText(preset.get("name", ""))
+            desc.setPlainText(preset.get("description", ""))
+            gender.setCurrentText(preset.get("gender", "male"))
+            i = lang.findData(preset.get("language", ""))
+            if i >= 0:
+                lang.setCurrentIndex(i)
         f.addRow("Name", name)
         f.addRow("Description", desc)
         f.addRow("Gender", gender)
@@ -859,6 +900,84 @@ class VoiceoverCreator(QWidget):
             Media.get().load(str(dv.ref_wav), dv.name, "Designed voice")
             self.status.setText(f"“{dv.name}” is ready — it is in the voice list (HD).")
         self._bg(lambda p: hdvoice.design(n, d_, lg, g, p), then, f"Designing voice: {n}")
+
+
+    # ------------------------------------------------------------ 3.11 delivery styles
+    def fill_delivery(self):
+        from . import prosody
+
+        cur = self.delivery.currentData()
+        self.delivery.blockSignals(True)
+        self.delivery.clear()
+        self.delivery.addItem("Natural (no delivery style)", "")
+        for st in prosody.all_styles():
+            self.delivery.addItem(("" if st.builtin else "✦ ") + st.name, st.id)
+        i = self.delivery.findData(cur) if cur else 0
+        self.delivery.setCurrentIndex(max(0, i))
+        self.delivery.blockSignals(False)
+        self._delivery_about()
+
+    def _delivery_preset(self) -> dict:
+        from . import prosody
+
+        st = prosody.get(self.delivery.currentData() or "")
+        if not st or not st.voice_hint:
+            return {}
+        g = "female" if "female" in st.voice_hint.lower() else "male"
+        return {"name": st.name.split(" — ")[0], "description": st.voice_hint + ". " + st.instruct,
+                "gender": g, "language": st.language or (self.lang.currentData() or "en")}
+
+    def _delivery_about(self, *_):
+        from . import hdvoice, prosody
+
+        st = prosody.get(self.delivery.currentData() or "")
+        try:
+            self.match_btn.setVisible(bool(st and st.voice_hint) and hdvoice.engine_available("qwen-design"))
+        except Exception:  # noqa: BLE001
+            self.match_btn.setVisible(False)
+        if not st:
+            self.delivery_about.setText("")
+            return
+        self.delivery_about.setText(f"{st.rate:.1f} syllables/s · pauses ~{st.pause_med:.2f}–{st.pause_long:.2f} s · "
+                                    f"melody {st.f0_range:.0f} semitones — {st.description}")
+
+    def learn_delivery(self):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+
+        from . import prosody
+
+        p, _ = QFileDialog.getOpenFileName(self, "A recording to learn the delivery from", str(Path.home()),
+                                           "Audio or video (*.mp3 *.wav *.m4a *.aac *.flac *.mp4 *.mov)")
+        if not p:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Learn a delivery")
+        f = QFormLayout(dlg)
+        name = QLineEdit(Path(p).stem[:40])
+        f.addRow("Name", name)
+        f.addRow(_label("VERBATIM measures only the pace, pauses, melody and dynamics — about a dozen numbers. "
+                        "It does not copy or store the voice.", "hint", wrap=True))
+        rights = QCheckBox("I have the right to use this recording as a reference (my own, my team's, or licensed)")
+        f.addRow(rights)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        if not rights.isChecked():
+            QMessageBox.information(self, "Learn a delivery", "Tick the rights box to learn from this recording.")
+            return
+        self.status.setText("Learning the delivery (removing music, measuring)…")
+        QApplication.processEvents()
+        try:
+            st = prosody.learn(p, name.text().strip() or Path(p).stem)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Learn a delivery", str(exc))
+            return
+        self.fill_delivery()
+        self.delivery.setCurrentIndex(self.delivery.findData(st.id))
+        self.status.setText(f"Learned the delivery “{st.name}”.")
 
 
 def _seed() -> int:

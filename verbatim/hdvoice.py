@@ -230,8 +230,11 @@ def speak(text: str, lang: str, vid: str, direction: dict | None = None, seed: i
     kind, _, ident = vid[3:].partition(":")
     req: dict = {"backend": backend(), "language": QWEN_LANGS.get(lang, "auto"), "seed": seed}
     if kind == "q":
+        note = NOTES.get(emo, NOTES["neutral"])
+        if d.get("instruct"):                     # 3.11 delivery style: pace, pauses, melody as an acting note
+            note = f"{d['instruct']} Emotion: {note}"
         req.update(engine="qwen-custom", model=str(ensure_model("qwen-custom")), speaker=ident, text=text,
-                   instruct=NOTES.get(emo, NOTES["neutral"]))
+                   instruct=note)
     else:
         if kind == "d":
             dv = next((x for x in designed() if x.slug == ident), None)
@@ -249,6 +252,8 @@ def speak(text: str, lang: str, vid: str, direction: dict | None = None, seed: i
             ref, ref_text = cv.ref_wav, cv.ref_text
         eng = _clone_engine(lang)
         tag = TAGS.get(emo, "") if eng == "fish" else ""
+        if eng == "fish" and d.get("style_tag"):  # 3.11 delivery style as a Fish S2 inline direction
+            tag = (d["style_tag"] + (" " + tag if tag else "")).strip()
         req.update(engine=eng, model=str(ensure_model(eng)), ref_audio=str(ref), ref_text=ref_text,
                    text=(f"{tag} {text}" if tag else text))
     with tempfile.TemporaryDirectory() as td:

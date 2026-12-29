@@ -41,10 +41,10 @@ RUNTIMES = {
               "packages": _TORCH + ["transformers>=4.51,<4.58", "diffusers", "accelerate>=1.10", "einops",
                                     "safetensors", "soundfile", "scipy", "loguru", "numba", "toml", "tqdm",
                                     "pyyaml", "peft>=0.18", "vector-quantize-pytorch>=1.27", "librosa",
-                                    "huggingface_hub", "xxhash"]
+                                    "huggingface_hub", "xxhash", "rich>=13"]
                                    + (["mlx>=0.25.2", "mlx-lm>=0.20"] if IS_MAC and platform.machine() == "arm64" else []),
               "check": ["torch", "torchaudio", "transformers", "diffusers", "loguru", "tqdm", "yaml", "soundfile",
-                        "einops", "vector_quantize_pytorch"],
+                        "einops", "vector_quantize_pytorch", "rich"],
               "source": ("https://github.com/ace-step/ACE-Step-1.5/archive/{commit}.zip",
                          "ca1e85fe9430179831e6bc6be790c332190a3866")},
     # 3.8 HD voices: Fish Audio S2 Pro + Qwen3-TTS (MLX on Apple Silicon, PyTorch elsewhere)
