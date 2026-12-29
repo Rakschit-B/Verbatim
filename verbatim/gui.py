@@ -771,6 +771,36 @@ class Window(QMainWindow):
         self.set_masthead(key)
 
     # ------------------------------------------------------------------ 3.10 notifications
+    def _watch_access_requests(self):
+        """Admin computer only: tell Rakschit when someone is waiting for access (checks every 2 minutes)."""
+        from . import teamaccess
+
+        if not teamaccess.is_admin():
+            return
+
+        class _W(QObject):
+            done = Signal(int)
+
+            def run(self_):
+                from .gui_teamaccess import pending_count
+
+                self_.done.emit(pending_count())
+        self._aw = _W()
+
+        def got(n):
+            if n and n != getattr(self, "_last_pending", 0):
+                msg = f"{n} {'person is' if n == 1 else 'people are'} waiting for VERBATIM access — " \
+                      "Settings › Team access."
+                self.say(msg)
+                tray = getattr(self, "tray", None)
+                if tray is not None:
+                    tray.showMessage("VERBATIM access request", msg)
+                QApplication.alert(self)
+            self._last_pending = n
+            QTimer.singleShot(120000, self._watch_access_requests)
+        qt_workers.connect_main(self._aw.done, got)
+        self._aw_t = qt_workers.start(self._aw, self._aw.run, [self._aw.done])
+
     def _recheck_access(self):
         """Quietly confirm with Microsoft that the account is still active (every start, then every 6 hours)."""
         from . import access
@@ -782,7 +812,7 @@ class Window(QMainWindow):
             done = Signal(str)
 
             def run(self_):
-                self_.done.emit(access.recheck())
+                self_.done.emit(access.recheck_any())
         self._acc = _R()
 
         def got(state):
@@ -2082,7 +2112,7 @@ class Window(QMainWindow):
         from . import access
 
         iv.addWidget(label("Account", "h3"))
-        who = access.signed_in_email()
+        who = access.current_user()
         row = QHBoxLayout()
         row.addWidget(label(f"Signed in as {who} (Infinite Story)" if who else
                             "Not signed in — developer build" if access.exempt() else "Not signed in", "sub"), 1)
@@ -2092,11 +2122,54 @@ class Window(QMainWindow):
 
         def _sign_out():
             if QMessageBox.question(self, "Sign out", "Sign out and close VERBATIM?") == QMessageBox.Yes:
-                access.sign_out()
+                access.sign_out_all()
                 QApplication.quit()
         b.clicked.connect(_sign_out)
         row.addWidget(b)
+        ta_btn = QPushButton("Team access…")
+        ta_btn.setToolTip("Admin: approve new people, see who uses VERBATIM and from where, revoke access")
+        ta_btn.clicked.connect(lambda: __import__("verbatim.gui_teamaccess", fromlist=["x"]).TeamAccessDialog(self).exec())
+        row.addWidget(ta_btn)
         iv.addLayout(row)
+        iv.addWidget(hline())
+
+        iv.addWidget(label("Fish Audio server (Drama 3)", "h3"))
+        iv.addWidget(label("Fish Audio Drama 3 — the most expressive open voice model; voices whole dialogue scenes "
+                           "in one performance — runs on NVIDIA GPUs only. Run its server on an office PC with an "
+                           "NVIDIA card or a Cloud GPU (tools/api_server.py --api-key …) and enter it here.", "hint",
+                           wrap=True))
+        row = QHBoxLayout()
+        from . import fishserver as _fs
+
+        self.fish_url = QLineEdit(_fs.settings()["url"])
+        self.fish_url.setPlaceholderText("http://office-gpu.local:8080")
+        row.addWidget(self.fish_url, 2)
+        self.fish_key = QLineEdit()
+        self.fish_key.setEchoMode(QLineEdit.Password)
+        self.fish_key.setPlaceholderText("API key (saved in the system keychain)")
+        row.addWidget(self.fish_key, 1)
+        b = QPushButton("Save && test")
+
+        def _fish_save():
+            _fs.set_server(self.fish_url.text(), self.fish_key.text())
+            _fs._HEALTH.clear()
+            self.say("Fish Audio server reachable." if _fs.healthy() else
+                     "Saved, but the Fish Audio server did not answer — is it running and reachable?")
+        b.clicked.connect(_fish_save)
+        row.addWidget(b)
+        iv.addLayout(row)
+        self.fish_ok = QCheckBox("Licence: Infinite Story's annual revenue (with affiliates) is under USD 500,000, or "
+                                 "we hold a Fish Audio commercial licence")
+        self.fish_ok.setToolTip("Fish Audio Community License: commercial use only below USD 500k annual revenue; "
+                                "delivering finished audio to clients is fine, giving clients self-serve access is "
+                                "not. Fish S2 Pro weights are research / non-commercial only.")
+        self.fish_ok.setChecked(bool(getattr(self.s, "fish_licence_ok", False)))
+
+        def _fish_lic(on):
+            self.s.fish_licence_ok = bool(on)
+            self.s.save()
+        self.fish_ok.toggled.connect(_fish_lic)
+        iv.addWidget(self.fish_ok)
         iv.addWidget(hline())
 
         iv.addWidget(label("Appearance", "h3"))
@@ -2924,6 +2997,7 @@ def main():
     w = Window()
     w.show()
     QTimer.singleShot(4000, w._recheck_access)
+    QTimer.singleShot(8000, w._watch_access_requests)
     code = app.exec()
     from . import qt_workers
 

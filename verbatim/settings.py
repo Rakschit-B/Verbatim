@@ -53,6 +53,8 @@ class Settings:
     theme: str = "dark"                     # dark (Studio, default) | light (Clean) | system
     legacy_omnivoice: bool = False          # 3.6: OmniVoice (non-commercial weights) is legacy, off unless chosen
     last_update_check: str = ""
+    fish_server_url: str = ""               # 3.12: a Fish Audio (Drama 3 / S2-Pro) server on an NVIDIA machine
+    fish_licence_ok: bool = False           # 3.12: the Fish Audio licence terms were confirmed
     settings_version: int = 3
 
     @classmethod

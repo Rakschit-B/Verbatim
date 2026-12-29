@@ -74,7 +74,7 @@ def hf_snapshot(repo_id: str, target: Path, progress: Progress | None = None, la
 
 
 def hf_files(repo_id: str, dest: Path, progress: Progress | None = None, exclude: str = "",
-             endpoint: str = "https://huggingface.co") -> Path:
+             endpoint: str = "https://huggingface.co", include: str = "") -> Path:
     """Download every file of a Hugging Face model repo (resumable, one file at a time, no extra libraries).
     `exclude` is a regex of paths to skip. Already-complete files are kept."""
     import json
@@ -96,6 +96,8 @@ def hf_files(repo_id: str, dest: Path, progress: Progress | None = None, exclude
         files = json.loads(listing.read_text())
     if exclude:
         files = [f for f in files if not re.search(exclude, f["path"])]
+    if include:                                           # 3.12: only part of a big repo
+        files = [f for f in files if re.search(include, f["path"])]
     total = sum(int(f.get("size") or 0) for f in files) or 1
     done = 0
     for f in files:

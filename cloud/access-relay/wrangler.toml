@@ -1,0 +1,13 @@
+name = "verbatim-access"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "ACCESS"
+id = "PUT-YOUR-KV-NAMESPACE-ID-HERE"
+
+[vars]
+DOMAINS = "infinitestory.in"
+EMAILS = "rakschit@gmail.com"
+# ADMIN_KEYS is set after VERBATIM › Settings › Team access › "Set up this computer as admin"
+ADMIN_KEYS = ""

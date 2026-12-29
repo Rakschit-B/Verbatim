@@ -53,6 +53,20 @@ RUNTIMES = {
                "size_mb": 1500,
                "packages": _TORCH + ["voxcpm>=2.0.3,<3", "soundfile", "numpy<2.4"],
                "check": ["torch", "voxcpm", "soundfile"]},
+    # 3.12 personal voice models: GPT-SoVITS v2 few-shot fine-tuning (RVC-Boss, MIT). English, Chinese,
+    # Japanese, Korean, Cantonese. Training uses an NVIDIA GPU when present, else the CPU (the GPT-SoVITS authors
+    # found Mac-GPU training lowers quality, so they train on the CPU there too — slower, same result).
+    "sovits": {"label": "Personal voice models — GPT-SoVITS (fine-tune on 1–10 minutes of a voice)",
+               "size_mb": 1600,
+               "packages": _TORCH + ["numpy<2.0", "scipy", "librosa==0.10.2", "numba", "pytorch-lightning>=2.4,<3",
+                                     "ffmpeg-python", "tqdm", "cn2an", "pypinyin", "g2p_en", "sentencepiece",
+                                     "transformers>=4.51,<5", "peft<0.18", "chardet", "PyYAML", "psutil", "jieba",
+                                     "split-lang", "fast_langdetect>=0.3.1", "wordsegment", "rotary_embedding_torch",
+                                     "x_transformers", "torchmetrics<=1.5", "tensorboard", "matplotlib", "pandas",
+                                     "einops", "nltk", "regex", "typeguard", "soundfile", "huggingface_hub"],
+               "check": ["torch", "pytorch_lightning", "transformers", "g2p_en", "pypinyin", "jieba", "soundfile"],
+               "source": ("https://github.com/RVC-Boss/GPT-SoVITS/archive/{commit}.zip",
+                          "6d51ffceafbf240145619af4c92408a6e54b7924")},
     # 3.8 HD voices: Fish Audio S2 Pro + Qwen3-TTS (MLX on Apple Silicon, PyTorch elsewhere)
     "hdvoice": ({"label": "HD voices — Fish Audio S2 Pro and Qwen3-TTS on the Mac GPU (MLX)",
                  "size_mb": 600,

@@ -230,6 +230,13 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     job.quality = req.quality
     job.natural, job.breaths = float(req.natural), bool(req.breaths)
     job.style, job.flow = req.delivery, bool(req.flow)
+    if dialogue and req.flow:                   # 3.12: Drama 3 voices whole scenes when a Fish server is up
+        try:
+            from . import hdvoice
+
+            job.scene = hdvoice.scene_ready(req.lang)
+        except Exception:  # noqa: BLE001
+            job.scene = False
     for ln in job.lines:                          # the style is the baseline; the text adds the colour
         ln.emotion, ln.intensity = st.emotion, st.intensity
     try:

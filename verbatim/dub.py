@@ -78,6 +78,7 @@ class VoiceJob:
     breaths: bool = True                           # 3.10 soft breaths before longer pauses
     style: str = ""                                # 3.11 delivery style id (prosody.py): pace, pauses, melody
     flow: bool = True                              # 3.11 HD voices read whole passages, not sentence by sentence
+    scene: bool = False                            # 3.12 dialogue scenes in one performance (Fish Audio Drama 3)
     duration: float = 0.0
     created: str = ""
     updated: str = ""
@@ -301,6 +302,16 @@ def _flow_groups(job: "VoiceJob", sid_of) -> list[list[int]]:
     for k, ln in enumerate(job.lines):
         sid = sid_of(ln) if ln.text.strip() else ""
         ok = job.sequential and job.flow and str(sid).startswith("hd:") and not ln.take
+        if cur and ok and getattr(job, "scene", False):   # 3.12: several characters in one performance
+            prev = job.lines[cur[-1]]
+            voices = {sid_of(job.lines[g]) for g in cur} | {sid}
+            fits = (len(voices) <= 3 and all(str(v).startswith(("hd:my:", "hd:d:")) for v in voices)
+                    and len((" ".join(job.lines[g].text for g in cur)
+                                                                     + ln.text).encode()) <= 900 and len(cur) < 8)
+            if fits:
+                cur.append(k)
+                chars += len(ln.text) + 1
+                continue
         if cur and ok:
             prev = job.lines[cur[-1]]
             strong = {"whisper", "excited", "angry", "sad", "urgent"}
@@ -417,10 +428,14 @@ def render(job: VoiceJob, synth, progress=None, mix: bool = True, video: bool = 
         speed = base
         if len(group) > 1:                       # 3.11 flow: one passage, one performance
             texts = [job.lines[g].text.strip() for g in group]
-            passage = Line(ln.i, ln.start, ln.end, ln.speaker, " ".join(job.lines[g].source for g in group),
-                           text=" ".join(texts), emotion=ln.emotion, intensity=ln.intensity,
-                           emphasis=ln.emphasis, pace=ln.pace)
-            a = _trim(_speak_cached(job, synth, passage, sid, speed, dirn))
+            gsids = [sid_of(job.lines[g]) for g in group]
+            if len(set(gsids)) > 1:                       # 3.12: a scene — every character in one take
+                a = _trim(_scene_cached(job, list(zip(gsids, texts))))
+            else:
+                passage = Line(ln.i, ln.start, ln.end, ln.speaker, " ".join(job.lines[g].source for g in group),
+                               text=" ".join(texts), emotion=ln.emotion, intensity=ln.intensity,
+                               emphasis=ln.emphasis, pace=ln.pace)
+                a = _trim(_speak_cached(job, synth, passage, sid, speed, dirn))
             if pacer is not None:
                 a = _pace(a, pacer)
             cuts = _split_points(a, texts)
@@ -491,6 +506,33 @@ def render(job: VoiceJob, synth, progress=None, mix: bool = True, video: bool = 
     if progress:
         progress(1.0, "Voiceover ready")
     return outs
+
+
+def _scene_cached(job: VoiceJob, lines: list[tuple[str, str]]) -> np.ndarray:
+    """A multi-character passage through the Fish Audio server (Drama 3), cached like any take."""
+    import hashlib
+
+    from . import hdvoice
+
+    key = json.dumps(["scene", lines, job.tgt_lang], ensure_ascii=False)
+    f = job.path.parent / ".takes" / job.stem / f"scene-{hashlib.sha1(key.encode()).hexdigest()[:16]}.npy"
+    if f.exists():
+        try:
+            return np.load(f)
+        except (OSError, ValueError):
+            pass
+    a, sr = hdvoice.speak_scene(lines, job.tgt_lang)
+    if sr != SR:
+        from scipy.signal import resample_poly
+
+        g = np.gcd(sr, SR)
+        a = resample_poly(a, SR // g, sr // g).astype(np.float32)
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        np.save(f, np.asarray(a, dtype=np.float32))
+    except OSError:
+        pass
+    return a
 
 
 def _speak_cached(job: VoiceJob, synth, ln: Line, sid, speed: float, dirn: dict) -> np.ndarray:

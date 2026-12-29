@@ -87,3 +87,77 @@ the downloads as "Audiobook (M4B, chapters)".
 ## Not yet tested on real hardware
 VoxCPM2 was not run (the build machine cannot download Hugging Face models). Microsoft sign-in needs the
 Entra app and tenant IDs before it can be tried end to end.
+
+---
+
+# Repos 3–4: fish-speech, GPT-SoVITS — and team access by approval
+
+## Team access by approval (replaces the Microsoft IDs as the main route)
+1. On a new computer the person types their **name and Infinite Story email** and presses **Request
+   access**. VERBATIM creates a device key, kept in the system keychain, and sends the request to the
+   access relay.
+2. On Rakschit's computer, which is the only one holding the **admin key**, VERBATIM shows a notification.
+   **Settings › Team access** lists who asked, which computer and system, when, and from where (city,
+   region, country from the internet connection). The buttons are Approve and Deny.
+3. Approve signs an access grant with the admin key. The person's VERBATIM picks it up within about 5
+   seconds, checks the signature against the admin public key built into the app, and opens.
+4. **People & computers** lists everyone with access: app version, last seen, last location, and the last
+   30 check-ins. **Revoke** locks a computer at its next check-in (start, or within 6 hours).
+5. Offline: access keeps working for 30 days after the last successful check-in.
+6. **No relay, or offline:** the same works by copy-paste. The person sends a request code over WhatsApp,
+   Teams or email, Rakschit pastes it into **Approve a code**, and sends back the approval code.
+7. The **access relay** is a free Cloudflare Worker (`cloud/access-relay`, about 10 minutes to set up). It
+   stores requests and check-ins and cannot approve anyone. It was tested end to end with the real worker
+   code: request, approve, check-in with location, revoke, a forged grant refused, and a non-admin refused.
+8. **Privacy notice:** the request screen tells people that their name, email, computer name and system,
+   and approximate city are shared with the admin.
+9. **Limits:** the typed email isn't proven. Rakschit decides, seeing the computer and the location.
+   Microsoft sign-in stays available as an option if an Entra app is ever configured.
+
+**Before the build:** create the admin key on Rakschit's computer (Settings › Team access › Admin key; it
+generates there and never leaves), deploy the relay, then put the relay URL and admin public key into
+`assets/access.json`.
+
+## Fish Audio (fish-speech repo)
+- **Fish Audio server engine:** Drama 3 (or S2-Pro) running on an NVIDIA machine, either an office PC or a
+  Cloud GPU. Set it in Settings › Fish Audio server (address and API key; the key goes in the keychain).
+  - Clones learned voices using their best samples and transcripts as references.
+  - Keeps inline tags ([whisper], [laughing] and so on).
+  - **One-pass dialogue scenes:** Dialogue scripts with up to 3 characters per passage are voiced in one
+    performance using `<|speaker:N|>` tags. The turns are then split back into lines for timing and
+    subtitles.
+- **Licences (important):**
+  - Drama 3 and the fish-speech code are under the **Fish Audio Community License**: commercial use only
+    while the annual revenue of Infinite Story and its affiliates is under **USD 500,000**. Delivering
+    finished audio to clients is allowed; giving clients self-serve access is not.
+  - **S2-Pro weights are research / non-commercial only.** This includes the Fish S2 Pro engine VERBATIM
+    already uses on Macs, which is now labelled "not for client work".
+  - The Fish server engine stays off until the licence box in Settings is ticked.
+- **Drama 3 needs an NVIDIA GPU.** It does not run on Macs.
+
+## Personal voice models (GPT-SoVITS, MIT)
+- **What it is:** Voice profile › **Personal model** trains a learned voice on 1–10 minutes of its own
+  recordings instead of a 20-second sample. That gives a closer timbre and the person's own rhythm and
+  pronunciation. Steps:
+  1. **Prepare training clips** cuts the recordings at pauses into 3–12 s clips (removing music when
+     present) and transcribes them.
+  2. **Check transcripts** lets you fix words or drop clips.
+  3. **Train** runs the official GPT-SoVITS steps: text, HuBERT, semantic, SoVITS, then GPT.
+- **After training**, the voice's engine is set to "Personal model" and every voiceover uses it.
+- **Languages:** English, Chinese, Japanese, Korean, Cantonese. There is no Hindi; use VoxCPM2 for Hindi.
+- **Training time:** about 10–25 minutes on an NVIDIA GPU. On a Mac it runs on the processor (the
+  GPT-SoVITS authors found Mac-GPU training lowers quality), roughly 1–2 hours.
+- **Downloads, first time only:** about 1.6 GB of trainer and about 1.3 GB of base models.
+- **Not run here:** the build machine has no GPU and no Hugging Face access. The orchestration is tested
+  with stand-ins: step order, configs, file merges, weight pickup and routing.
+
+## Tests
+167 automated tests pass (8 new). The new ones cover:
+- grants, codes and forgery checks,
+- the relay end to end under Node,
+- the 30-day offline window,
+- the request and admin screens,
+- the Fish server (references, auth, scene tags, licence gate) against a local mock server,
+- one-pass dialogue scenes,
+- personal-model dataset, training request and routing,
+- the GPT-SoVITS training pipeline order.

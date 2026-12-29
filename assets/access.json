@@ -1,0 +1,9 @@
+{
+  "_comment": "Team access by approval. relay = the access relay URL (cloud/access-relay); admin_keys = public key(s) from the admin computer (Settings › Team access › Set up this computer as admin). Filled in before the build.",
+  "relay": "",
+  "admin_keys": [],
+  "domains": ["infinitestory.in"],
+  "emails": ["rakschit@gmail.com"],
+  "offline_days": 30,
+  "grant_days": 365
+}

@@ -227,4 +227,34 @@ def recheck() -> str:
 def needs_sign_in() -> bool:
     if exempt():
         return False
-    return not valid_offline()
+    from . import teamaccess
+
+    return not (teamaccess.valid() or (config().get("client_id") and valid_offline()))
+
+
+def current_user() -> str:
+    """Who is using VERBATIM on this computer (approval grant first, then Microsoft sign-in)."""
+    from . import teamaccess
+
+    return teamaccess.signed_in_email() or signed_in_email()
+
+
+def recheck_any() -> str:
+    """Background check: 'ok' | 'offline' | 'revoked' | 'none'."""
+    from . import teamaccess
+
+    if teamaccess.state().get("grant"):
+        r = teamaccess.checkin()
+        if r == "offline":
+            return "offline" if teamaccess.valid() else "none"
+        return r
+    if config().get("client_id") and session().get("email"):
+        return recheck()
+    return "none"
+
+
+def sign_out_all():
+    from . import teamaccess
+
+    teamaccess.forget()
+    sign_out()

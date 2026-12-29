@@ -37,8 +37,9 @@ FISH_LANGS = set(QWEN_LANGS) | {"hi", "ar", "nl", "pl", "tr", "id", "vi", "th", 
                                 "ms", "bg", "hr", "sk", "sl", "et", "lv", "lt", "ca"}
 
 ENGINES = {
-    "fish": {"label": "Fish Audio S2 Pro", "mlx": "mlx-community/fish-audio-s2-pro", "torch": "", "gb": 11,
-             "licence": "Fish Audio Research Licence (internal use)"},
+    "fish": {"label": "Fish Audio S2 Pro (research licence — not for client work)",
+             "mlx": "mlx-community/fish-audio-s2-pro", "torch": "", "gb": 11,
+             "licence": "Fish Audio Research License — research / non-commercial use only"},
     "qwen-custom": {"label": "Qwen3-TTS CustomVoice 1.7B", "mlx": "mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit",
                     "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "gb": 2.5, "licence": "Apache-2.0"},
     "qwen-design": {"label": "Qwen3-TTS VoiceDesign 1.7B", "mlx": "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16",
@@ -51,7 +52,7 @@ ENGINES = {
 }
 VOX_LANGS = {"ar", "my", "zh", "da", "nl", "en", "fi", "fr", "de", "el", "he", "hi", "id", "it", "ja", "km", "ko",
              "lo", "ms", "no", "pl", "pt", "ru", "es", "sw", "sv", "tl", "th", "tr", "vi"}
-CLONE_ENGINES = ("fish", "voxcpm", "qwen-base")
+CLONE_ENGINES = ("fish", "voxcpm", "qwen-base", "fishserver")
 
 
 def runtime_of(key: str) -> str:
@@ -214,10 +215,10 @@ def voices(lang: str) -> list:
     """tts.Voice entries for the HD engines that can speak `lang` (only when installed)."""
     from .tts import Voice
 
-    if not ready():
-        return []
     out = []
-    if any(clone_ok(k, lang) for k in CLONE_ENGINES):
+    if not ready() and not _fish_or_personal(lang):
+        return []
+    if any(clone_ok(k, lang) for k in CLONE_ENGINES) or _fish_or_personal(lang):
         for d in designed():
             out.append(Voice(f"hd:d:{d.slug}", f"{d.name} · HD", d.gender, d.description[:60], "hd", (lang,)))
         from . import voicelab
@@ -232,6 +233,13 @@ def voices(lang: str) -> list:
 
 
 def clone_ok(key: str, lang: str) -> bool:
+    if key == "fishserver":                       # 3.12: Drama 3 / S2-Pro on an NVIDIA machine
+        from . import fishserver
+        from .settings import Settings
+
+        if not getattr(Settings.load(), "fish_licence_ok", False):
+            return False                          # licence terms not confirmed (Settings › Fish Audio server)
+        return lang in FISH_LANGS and fishserver.configured() and fishserver.healthy()
     langs = {"fish": FISH_LANGS, "voxcpm": VOX_LANGS, "qwen-base": set(QWEN_LANGS)}[key]
     return lang in langs and engine_available(key) and model_ready(key)
 
@@ -240,7 +248,7 @@ def _clone_engine(lang: str, prefer: str = "") -> str:
     """The voice's own engine when set and able, else the best installed one for the language."""
     if prefer in CLONE_ENGINES and clone_ok(prefer, lang):
         return prefer
-    for k in ("fish", "voxcpm", "qwen-base"):
+    for k in ("fish", "voxcpm", "qwen-base", "fishserver"):
         if clone_ok(k, lang):
             return k
     raise RuntimeError("No HD cloning engine is installed for this language (VoxCPM2 covers 30 languages incl. "
@@ -321,6 +329,45 @@ def _transcriber(lang: str):
     return _TRANSCRIBERS["x"]
 
 
+def _fish_or_personal(lang: str) -> bool:
+    """Voices usable without the local HD engines: a Fish Audio server, or a voice with its own model."""
+    try:
+        from . import fishserver, sovits, voicelab
+
+        if fishserver.configured() and lang in FISH_LANGS and fishserver.healthy(2.0):
+            return True
+        return sovits.available(lang) and any(getattr(cv, "engine", "") == "personal" and sovits.ready(cv)
+                                              for cv in voicelab.library())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def scene_ready(lang: str) -> bool:
+    """Whole dialogue scenes in one performance need the Fish Audio server (Drama 3)."""
+    try:
+        return clone_ok("fishserver", lang)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def speak_scene(lines: list[tuple[str, str]], lang: str) -> tuple[np.ndarray, int]:
+    """[(voice id, text), …] for several characters → one performance (Fish Audio Drama 3)."""
+    from . import fishserver, voicelab
+
+    def refs_for(vid, i):
+        if vid.startswith("hd:my:"):
+            cv = voicelab.get("my:" + vid[6:])
+            if not cv or not (cv.consent_id or cv.rights):
+                raise RuntimeError("A voice in the scene has no consent record.")
+            return fishserver.voice_refs(cv, speaker=i)
+        if vid.startswith("hd:d:"):
+            dv = next((x for x in designed() if x.slug == vid[5:]), None)
+            if dv:
+                return [fishserver._ref(dv.ref_wav, dv.ref_text, i)]
+        raise RuntimeError(f"{vid} cannot be used in a one-pass scene.")
+    return fishserver.scene(lines, refs_for)
+
+
 def _reference_audio(vid: str):
     from .voicelab import read_wav
 
@@ -371,10 +418,23 @@ def _speak_once(text: str, lang: str, vid: str, direction: dict | None = None,
             if not (cv.consent_id or cv.rights):
                 raise RuntimeError(f"“{cv.name}” has no consent record — add one in Voice Lab first.")
             ref, ref_text = cv.ref_wav, cv.ref_text
+            if getattr(cv, "engine", "") == "personal":      # 3.12: its own fine-tuned GPT-SoVITS model
+                from . import sovits
+
+                if sovits.ready(cv) and sovits.available(lang):
+                    return sovits.speak(cv, text, lang, float(d.get("speed", 1.0) or 1.0), seed)
         eng = _clone_engine(lang, getattr(cv, "engine", "") if kind == "my" else "")
         tag = TAGS.get(emo, "") if eng == "fish" else ""
         if eng == "fish" and d.get("style_tag"):  # 3.11 delivery style as a Fish S2 inline direction
             tag = (d["style_tag"] + (" " + tag if tag else "")).strip()
+        if eng == "fishserver":                   # 3.12: Fish Audio server (Drama 3 / S2-Pro, NVIDIA)
+            from . import fishserver
+
+            if kind == "my":
+                refs = fishserver.voice_refs(cv)
+            else:
+                refs = [fishserver._ref(ref, ref_text)]
+            return fishserver.tts(f"{tag} {text}" if tag else text, refs, seed=seed)
         if eng == "voxcpm":                       # style/emotion as VoxCPM2's parenthesised control
             ctl = d.get("instruct") or (NOTES.get(emo) if emo != "neutral" else "")
             req.update(engine=eng, model=str(ensure_model(eng)), ref_audio=str(ref), ref_text=ref_text, text=text,
