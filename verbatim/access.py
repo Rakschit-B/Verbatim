@@ -224,8 +224,18 @@ def recheck() -> str:
     return "ok"
 
 
+def configured() -> bool:
+    """A sign-in route exists in this build: the approval relay / admin key, or a Microsoft app ID."""
+    from . import teamaccess
+
+    tc = teamaccess.config()
+    return bool(tc.get("admin_keys")) or bool(config().get("client_id"))
+
+
 def needs_sign_in() -> bool:
     if exempt():
+        return False
+    if not configured():          # 3.12: until the admin key / relay are set up (January), VERBATIM stays open
         return False
     from . import teamaccess
 

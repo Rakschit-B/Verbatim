@@ -432,3 +432,17 @@ def crossfade_join(parts: list[np.ndarray], sr: int, fade_ms: int = 40, gap_ms: 
         else:
             out = np.concatenate([out, p])
     return out
+
+
+
+# ------------------------------------------------------------------ 3.12: how alike are our voices
+def voice_similarities(voices: list[tuple[str, "np.ndarray", int]]) -> list[tuple[str, str, float]]:
+    """Every pair of voices with their speaker-embedding similarity, most alike first. Two characters above
+    ~0.75 will be hard to tell apart in a dialogue. (The idea of mapping voices by their embeddings comes from
+    Real-Time-Voice-Cloning's toolbox.)"""
+    embs = [(n, embedding(a, sr)) for n, a, sr in voices if len(a) > sr]
+    out = []
+    for i in range(len(embs)):
+        for j in range(i + 1, len(embs)):
+            out.append((embs[i][0], embs[j][0], float(np.dot(embs[i][1], embs[j][1]))))
+    return sorted(out, key=lambda x: -x[2])

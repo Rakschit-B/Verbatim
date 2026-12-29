@@ -187,6 +187,7 @@ NAV = [  # key, label, glyph, section
     ("video", "Video Localise", "translate", ""),
     ("film", "Feature Film", "film_reel", ""),
     ("extract", "Extract Audio", "scissors", ""),
+    ("vmaker", "Video Maker", "clapper", ""),
     ("library", "Library", "library", "YOURS"),
     ("learn", "Learning", "sparkle", ""),
     ("storage", "Storage", "trash", ""),
@@ -622,6 +623,7 @@ class HomePage(QWidget):
                  ("translate", "Localise a video", "Every language, subtitles, original music kept.", "video"),
                  ("film_reel", "Dub a feature film", "Each actor's own voice, on the timeline, lip-synced.", "film"),
                  ("scissors", "Extract audio", "Pull the dialogue, music and effects out of any video.", "extract"),
+                 ("clapper", "Make a video", "Topic or script in — voice, footage, music, subtitles out.", "vmaker"),
                  ("sparkle", "Teach VERBATIM", "Upload songs, voiceovers, lyrics and styles you love.", "learn")]
         for i, (g, title, text, key) in enumerate(tiles):
             grid.addWidget(Tile(g, title, text, lambda k=key: self.w.go(k), i), i // 3, i % 3)
@@ -697,7 +699,7 @@ def track(win, worker, title: str, kind: str = "task"):
 
 
 # ====================================================================== 3.10 completion notifications
-PAGE_OF = [("Extract audio", "extract"), ("Voiceover", "voiceover"), ("Dialogue", "voiceover"),
+PAGE_OF = [("Video Maker", "vmaker"), ("Extract audio", "extract"), ("Voiceover", "voiceover"), ("Dialogue", "voiceover"),
            ("Designing", "voiceover"), ("Learning voice", "voiceover"), ("Sample", "voiceover"),
            ("Transcrib", "transcribe"), ("Live call", "live"), ("Song", "music"), ("Music", "music"),
            ("Localis", "video"), ("Film", "film"), ("Learning from", "learn"), ("Publishing", "settings")]

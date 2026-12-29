@@ -131,6 +131,22 @@ def dataset(cv) -> dict:
         return {"rows": [], "seconds": 0}
 
 
+def check_rows(rows: list[dict]) -> list[str]:
+    """Flag clips whose speaking rate is far from the rest — almost always a wrong or partial transcript
+    (the dataset check from Coqui TTS's analysis notebooks, MPL-2.0 — reimplemented). Returns a note per row."""
+    rates = [len(r.get("text", "")) / max(0.5, float(r.get("seconds", 0) or 0)) for r in rows]
+    if len(rates) < 4:
+        return [""] * len(rows)
+    med = float(np.median(rates))
+    mad = float(np.median(np.abs(np.array(rates) - med))) or 1.0
+    notes = []
+    for r, x in zip(rows, rates):
+        z = (x - med) / (1.4826 * mad)
+        notes.append("too few words for the audio — check" if z < -3 else
+                     "too many words for the audio — check" if z > 3 else "")
+    return notes
+
+
 def save_dataset(cv, meta: dict):
     meta["seconds"] = round(sum(r.get("seconds", 0) for r in meta["rows"]), 1)
     (model_dir(cv) / "dataset" / "dataset.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1),

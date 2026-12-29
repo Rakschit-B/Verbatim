@@ -332,7 +332,10 @@ def test_access_sign_in_flow(monkeypatch, tmp_path):
     assert not access.valid_offline()                          # 14 days offline → sign in again
     monkeypatch.delitem(__import__("sys").modules, "pytest", raising=False)
     monkeypatch.setenv("VERBATIM_FORCE_SIGNIN", "1")
-    assert access.needs_sign_in()
+    assert access.needs_sign_in()                               # a Microsoft app ID is configured (env)
+    monkeypatch.delenv("VERBATIM_AUTH_CLIENT_ID")
+    monkeypatch.setattr(access, "config", lambda: {**access.DEFAULT, "client_id": ""})
+    assert not access.needs_sign_in()                           # nothing configured yet → open (until January)
     access.sign_out()
     assert access.signed_in_email() == ""
 

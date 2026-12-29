@@ -54,7 +54,8 @@ class Settings:
     legacy_omnivoice: bool = False          # 3.6: OmniVoice (non-commercial weights) is legacy, off unless chosen
     last_update_check: str = ""
     fish_server_url: str = ""               # 3.12: a Fish Audio (Drama 3 / S2-Pro) server on an NVIDIA machine
-    fish_licence_ok: bool = False           # 3.12: the Fish Audio licence terms were confirmed
+    fish_licence_ok: bool = True            # 3.12: confirmed by Rakschit (29 Dec 2026): revenue under USD 50k,
+                                            # internal use only — inside the Fish Audio Community License
     settings_version: int = 3
 
     @classmethod

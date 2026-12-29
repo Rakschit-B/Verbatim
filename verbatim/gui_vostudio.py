@@ -412,6 +412,11 @@ class CharactersTab(QWidget):
         new.setIcon(th.icon("plus", "#FFFFFF", 16))
         new.clicked.connect(self.new)
         head.addWidget(new)
+        cmpv = QPushButton("Compare voices…")
+        cmpv.setObjectName("ghost")
+        cmpv.setToolTip("Which characters sound too alike to share a dialogue")
+        cmpv.clicked.connect(self.compare_voices)
+        head.addWidget(cmpv)
         learn = QPushButton("  From recordings…")
         learn.setObjectName("ghost")
         learn.setIcon(th.icon("mic_on", _t()["ink"], 16))
@@ -490,6 +495,47 @@ class CharactersTab(QWidget):
             row.addWidget(pb)
         v.addLayout(row)
         return f
+
+    def compare_voices(self):
+        from PySide6.QtWidgets import QDialog, QHeaderView, QTableWidget, QTableWidgetItem
+
+        from . import hdvoice, voicelab
+        from .characters import all_characters
+        from .voicequality import voice_similarities
+
+        voices = []
+        for ch in all_characters():
+            ref = None
+            v = str(ch.voice)
+            if v.startswith(("my:", "hd:my:")):
+                cv = voicelab.get("my:" + v.split("my:", 1)[1])
+                ref = cv.ref_wav if cv else None
+            elif v.startswith("hd:d:"):
+                dv = next((x for x in hdvoice.designed() if x.slug == v[5:]), None)
+                ref = dv.ref_wav if dv else None
+            if ref and Path(ref).exists():
+                a, sr = voicelab.read_wav(ref)
+                voices.append((ch.name, a.mean(1) if a.ndim > 1 else a, sr))
+        if len(voices) < 2:
+            QMessageBox.information(self, "Compare voices", "Needs at least two characters with learned or designed "
+                                    "voices.")
+            return
+        pairs = voice_similarities(voices)
+        dlg = QDialog(self)
+        dlg.setWindowTitle("How alike are the voices")
+        dlg.resize(560, 420)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(_label("Above 0.75: listeners may not tell them apart in a dialogue — give one a different "
+                             "voice or delivery.", "hint", wrap=True))
+        t = QTableWidget(len(pairs), 3)
+        t.setHorizontalHeaderLabels(["Character", "Character", "Alike"])
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        for i, (a, b, s) in enumerate(pairs):
+            t.setItem(i, 0, QTableWidgetItem(a))
+            t.setItem(i, 1, QTableWidgetItem(b))
+            t.setItem(i, 2, QTableWidgetItem(f"{s:.2f}" + ("  ⚠ too alike" if s > 0.75 else "")))
+        lay.addWidget(t)
+        dlg.exec()
 
     def profile(self, ch):
         from .gui_voiceprofile import open_profile

@@ -56,6 +56,10 @@ class VoiceProfileDialog(QDialog):
         add = QPushButton("Add recordings…")
         add.clicked.connect(self.add)
         row.addWidget(add)
+        rec = QPushButton("● Record a sample…")
+        rec.setToolTip("Read a prompt into the microphone — the transcript is then exactly right")
+        rec.clicked.connect(self.record)
+        row.addWidget(rec)
         row.addWidget(_label("Tip: add 3–5 short samples in different moods (calm, excited, a question).", "hint"), 1)
         v.addLayout(row)
         v.addWidget(_label("ENGINE AND CONSISTENCY", "kicker"))
@@ -156,10 +160,12 @@ class VoiceProfileDialog(QDialog):
         dlg.setWindowTitle("Training clips — fix any wrong words; clear the text to leave a clip out")
         dlg.resize(820, 560)
         lay = QVBoxLayout(dlg)
-        t = QTableWidget(len(meta["rows"]), 3)
-        t.setHorizontalHeaderLabels(["", "Clip", "What is said"])
+        t = QTableWidget(len(meta["rows"]), 4)
+        t.setHorizontalHeaderLabels(["", "Clip", "What is said", "Check"])
         t.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        notes = sovits.check_rows(meta["rows"])
         for i, r in enumerate(meta["rows"]):
+            t.setItem(i, 3, QTableWidgetItem(notes[i]))
             pl = QPushButton("▶")
             pl.setObjectName("link")
             pl.clicked.connect(lambda _=False, f=r["file"]: self.play(sovits.model_dir(self.cv) / "dataset" /
@@ -327,6 +333,21 @@ class VoiceProfileDialog(QDialog):
             self.fill()
             self.status.setText(err or f"Added {len(res or [])} sample(s).")
         self._run(work, then, "Cleaning and scoring the recordings…")
+
+    def record(self):
+        from . import voicelab
+        from .gui_record import RecordDialog
+
+        d = RecordDialog(self, self.cv.lang or "en")
+        if d.exec() != QDialog.Accepted or not d.path:
+            return
+        cv, path, text = self.cv, d.path, d.text
+
+        def then(_res, err):
+            self.cv = voicelab.get(cv.id)
+            self.fill()
+            self.status.setText(err or "Sample added with its exact transcript.")
+        self._run(lambda *_: voicelab.add_sample(cv, path, text, remove_music=False), then, "Adding the recording…")
 
     def compare(self):
         from . import hdvoice

@@ -599,6 +599,11 @@ class Window(QMainWindow):
         self.storage = StoragePage(self)                 # 16  (3.12)
         self.storage.log.connect(self.say)
         self.pages.addWidget(self.storage)
+        from .gui_videomaker import VideoMaker
+
+        self.vmaker = VideoMaker(self)                   # 17  (3.12)
+        self.vmaker.log.connect(self.say)
+        self.pages.addWidget(self.vmaker)
         body.addWidget(self.pages)
         body.addWidget(self.right)
         body.setStretchFactor(0, 1)
@@ -715,6 +720,7 @@ class Window(QMainWindow):
         "home": ("Home", "What do you want to make today?"),
         "transcribe": ("Transcribe", "Every word, on the record — batch videos and audio to exact text."),
         "live": ("Live Call", "Record a call, read it live, and share a re-checked transcript."),
+        "vmaker": ("Video Maker", "A topic or script in — a finished video with voice, footage, music and subtitles out."),
         "storage": ("Storage & clean-up", "See what VERBATIM keeps and delete old work, voices, songs and caches."),
         "voiceover": ("Voiceover Studio", "Scripts, dialogues and characters — voice alone, or with music, beats and SFX."),
         "voice": ("Voice Studio", "Translate, direct and perform with your consented voices."),
@@ -749,14 +755,14 @@ class Window(QMainWindow):
             b.setChecked(False)
         self.nav_group.setExclusive(True)
         idx = {"voice": 6, "music": 7, "video": 8, "home": 9, "library": 10, "voiceover": 11, "film": 12,
-               "extract": 13, "learn": 14, "live": 15, "storage": 16}[key]
+               "extract": 13, "learn": 14, "live": 15, "storage": 16, "vmaker": 17}[key]
         refresh = {"voice": lambda: self.voice.refresh_sources(),
                    "music": lambda: (self.music.refresh_library(), self.music.fill_engines()),
                    "video": lambda: self.video.refresh(), "home": lambda: self.home.refresh(),
                    "library": lambda: self.creations.reload(), "voiceover": lambda: self.vo.refresh(),
                    "film": lambda: self.film.refresh(), "extract": lambda: self.extract.refresh(),
                    "learn": lambda: self.learn.refresh(), "live": lambda: self.live.refresh(),
-                   "storage": lambda: self.storage.refresh()}.get(key)
+                   "storage": lambda: self.storage.refresh(), "vmaker": lambda: self.vmaker.refresh()}.get(key)
         # 3.9: switch first, refresh after — a failing refresh must never leave you stuck on the old page
         self.pages.setCurrentIndex(idx)
         self.set_masthead(key)

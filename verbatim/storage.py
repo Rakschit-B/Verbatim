@@ -25,7 +25,7 @@ from pathlib import Path
 OUTPUT_KINDS = {
     "Voiceovers": "Voiceover", "Music Studio": "Music", "Extracted Audio": "Extracted audio",
     "Live Calls": "Live call", "Feature Film": "Feature film", "Voice Studio": "Voice Studio",
-    "Voice Studio scripts": "Script", "VERBATIM diagnostics": "Diagnostics",
+    "Voice Studio scripts": "Script", "VERBATIM diagnostics": "Diagnostics", "Video Maker": "Video",
 }
 SKIP_TOP = {".verbatim", "MASTER_TRANSCRIPTION_LOG.xlsx"}
 GROUPS = ["Work", "Library", "Cache", "Engines & models"]
@@ -114,6 +114,11 @@ def scan(output_dir: str | Path, include_models: bool = True) -> list[Item]:
             elif top.is_dir():
                 items.append(Item(str(top), "Work", "Transcript project", top.name, str(top), size_of(top),
                                   _mtime(top), registry="path"))
+            fc = top / ".footage"
+            if kind and fc.is_dir():
+                items.append(Item(str(fc), "Cache", "Stock footage cache", "Video Maker — downloaded stock clips",
+                                  str(fc), size_of(fc), _mtime(fc), registry="path",
+                                  note="Downloaded again if a new video needs them"))
     items += _library(voice_use)
     tmp = _temp_dirs()
     for t in tmp:

@@ -38,6 +38,8 @@ hidden = ["keyring.backends.macOS", "keyring.backends.Windows", "winsound", "wav
           "PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "PySide6.QtNetwork", "cv2"]
 
 hidden += ["sounddevice", "pyaudiowpatch", "msal", "msal.oauth2cli", "jwt"]
+from PyInstaller.utils.hooks import collect_submodules
+hidden += collect_submodules("verbatim") + ["cryptography.hazmat.primitives.asymmetric.ed25519", "scipy.signal"]
 for pkg in ["sherpa_onnx", "onnxruntime", "imageio_ffmpeg", "docx", "openpyxl", "cv2", "_sounddevice_data",
             "pyaudiowpatch"]:
     d, b, h = collect_all(pkg)

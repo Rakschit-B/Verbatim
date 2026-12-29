@@ -254,8 +254,10 @@ def test_fish_server_clone_and_scene(tmp_path, monkeypatch, mem_keyring):
     try:
         fishserver.set_server(f"http://127.0.0.1:{port}", "secret-key")
         fishserver._HEALTH.clear()
-        assert not hdvoice.clone_ok("fishserver", "hi")                 # licence not confirmed yet
         s = Settings.load()
+        s.fish_licence_ok = False
+        s.save()
+        assert not hdvoice.clone_ok("fishserver", "hi")                 # licence switched off
         s.fish_licence_ok = True
         s.save()
         assert hdvoice.clone_ok("fishserver", "hi")
