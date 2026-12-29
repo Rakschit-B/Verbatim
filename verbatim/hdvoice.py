@@ -45,7 +45,17 @@ ENGINES = {
                     "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign", "gb": 4.3, "licence": "Apache-2.0"},
     "qwen-base": {"label": "Qwen3-TTS Base 1.7B (cloning)", "mlx": "", "torch": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
                   "gb": 4.3, "licence": "Apache-2.0"},
+    # 3.12: VoxCPM2 — 48 kHz cloning, voice design and style control in 30 languages (Hindi included), every platform
+    "voxcpm": {"label": "VoxCPM2 (cloning + design, 30 languages incl. Hindi)", "mlx": "openbmb/VoxCPM2",
+               "torch": "openbmb/VoxCPM2", "gb": 4.6, "licence": "Apache-2.0", "runtime": "voxcpm"},
 }
+VOX_LANGS = {"ar", "my", "zh", "da", "nl", "en", "fi", "fr", "de", "el", "he", "hi", "id", "it", "ja", "km", "ko",
+             "lo", "ms", "no", "pl", "pt", "ru", "es", "sw", "sv", "tl", "th", "tr", "vi"}
+CLONE_ENGINES = ("fish", "voxcpm", "qwen-base")
+
+
+def runtime_of(key: str) -> str:
+    return ENGINES[key].get("runtime", "hdvoice")
 
 PRESETS = [  # Qwen3-TTS CustomVoice speakers (they speak every Qwen language)
     ("Ryan", "male", "bright, confident narrator"),
@@ -112,8 +122,17 @@ def ready() -> bool:
     from . import runtimes
 
     try:
-        return runtimes.is_ready("hdvoice") and any(model_ready(k) for k in ENGINES if engine_available(k))
+        return any(runtimes.is_ready(runtime_of(k)) and model_ready(k) for k in ENGINES if engine_available(k))
     except Exception:
+        return False
+
+
+def engine_ready(key: str) -> bool:
+    from . import runtimes
+
+    try:
+        return engine_available(key) and model_ready(key) and runtimes.is_ready(runtime_of(key))
+    except Exception:  # noqa: BLE001
         return False
 
 
@@ -122,8 +141,10 @@ def install(keys=("qwen-custom",), progress=None):
     from . import runtimes
 
     say = progress or (lambda f, m: None)
-    runtimes.ensure("hdvoice", lambda f, m: say(0.4 * f, m))
     keys = [k for k in keys if engine_available(k)]
+    rts = sorted({runtime_of(k) for k in keys}) or ["hdvoice"]
+    for j, rt in enumerate(rts):
+        runtimes.ensure(rt, lambda f, m, j=j: say(0.4 * (j + f) / len(rts), m))
     for i, k in enumerate(keys):
         ensure_model(k, lambda f, m, i=i: say(0.4 + 0.6 * (i + f) / len(keys), m))
     say(1.0, "HD voices ready")
@@ -196,7 +217,7 @@ def voices(lang: str) -> list:
     if not ready():
         return []
     out = []
-    if lang in FISH_LANGS and model_ready("fish") or (lang in QWEN_LANGS and model_ready("qwen-base")):
+    if any(clone_ok(k, lang) for k in CLONE_ENGINES):
         for d in designed():
             out.append(Voice(f"hd:d:{d.slug}", f"{d.name} · HD", d.gender, d.description[:60], "hd", (lang,)))
         from . import voicelab
@@ -210,16 +231,116 @@ def voices(lang: str) -> list:
     return out
 
 
-def _clone_engine(lang: str) -> str:
-    if backend() == "mlx" and model_ready("fish") and lang in FISH_LANGS:
-        return "fish"
-    if model_ready("qwen-base") and lang in QWEN_LANGS:
-        return "qwen-base"
-    raise RuntimeError("No HD cloning engine is installed for this language.")
+def clone_ok(key: str, lang: str) -> bool:
+    langs = {"fish": FISH_LANGS, "voxcpm": VOX_LANGS, "qwen-base": set(QWEN_LANGS)}[key]
+    return lang in langs and engine_available(key) and model_ready(key)
+
+
+def _clone_engine(lang: str, prefer: str = "") -> str:
+    """The voice's own engine when set and able, else the best installed one for the language."""
+    if prefer in CLONE_ENGINES and clone_ok(prefer, lang):
+        return prefer
+    for k in ("fish", "voxcpm", "qwen-base"):
+        if clone_ok(k, lang):
+            return k
+    raise RuntimeError("No HD cloning engine is installed for this language (VoxCPM2 covers 30 languages incl. "
+                       "Hindi — Voiceover › Get HD voices).")
 
 
 def speak(text: str, lang: str, vid: str, direction: dict | None = None, seed: int = 0) -> tuple[np.ndarray, int]:
-    """One line → (mono float32, sample_rate)."""
+    """One line → (mono float32, sample_rate). 3.12: long text is read in sentence-group chunks joined at quiet
+    points; cloned voices are reviewed (run-on, words, voice similarity) and retaken once when needed."""
+    from . import voicequality as vq
+
+    d = direction or {}
+    cv = None
+    if vid.startswith("hd:my:"):
+        from . import voicelab
+
+        cv = voicelab.get("my:" + vid[6:])
+    if not seed and cv is not None and getattr(cv, "seed", 0):
+        seed = int(cv.seed)                                   # a locked voice sounds the same every time
+    chunks = chunk_text(text, 420 if vid.startswith("hd:q:") else 300)
+    parts, sr = [], 24000
+    for k, chunk in enumerate(chunks):
+        a, sr = _speak_once(chunk, lang, vid, d, seed)
+        a = vq.trim_output(a, sr)
+        if d.get("review", True) and not vid.startswith("hd:q:"):
+            ref = _reference_audio(vid)
+            rv = vq.review(a, sr, chunk, lang, ref, _transcriber(lang) if d.get("review_words", True) else None)
+            if rv.retake:
+                b, sr2 = _speak_once(chunk, lang, vid, d, (seed or 1234) + 7919 * (k + 1))
+                b = vq.trim_output(b, sr2)
+                rv2 = vq.review(b, sr2, chunk, lang, ref, _transcriber(lang) if d.get("review_words", True) else None)
+                if rv2.score > rv.score:
+                    a, sr = b, sr2
+        parts.append(a)
+    if len(parts) == 1:
+        return parts[0], sr
+    return vq.crossfade_join(parts, sr, gap_ms=180), sr
+
+
+def chunk_text(text: str, limit: int = 300) -> list[str]:
+    """Sentence-boundary chunks under `limit` characters; never splits inside [tags]."""
+    text = text.strip()
+    if len(text) <= limit:
+        return [text]
+    sents = re.split(r"(?<=[.!?।。！？])\s+(?![^\[]*\])", text)
+    out, cur = [], ""
+    for s_ in sents:
+        if cur and len(cur) + len(s_) + 1 > limit:
+            out.append(cur)
+            cur = s_
+        else:
+            cur = (cur + " " + s_).strip()
+    if cur:
+        out.append(cur)
+    final = []
+    for c in out:                                            # a single over-long sentence: split at commas
+        while len(c) > limit * 1.5:
+            cut = c.rfind(",", 0, limit)
+            cut = cut if cut > limit // 3 else limit
+            final.append(c[:cut + 1].strip())
+            c = c[cut + 1:].strip()
+        final.append(c)
+    return [c for c in final if c]
+
+
+_TRANSCRIBERS: dict = {}
+
+
+def _transcriber(lang: str):
+    from .engines.sherpa import PARAKEET_V3_LANGS
+
+    if lang not in PARAKEET_V3_LANGS | {"en"}:
+        return None                                           # other languages: voice and run-on checks only
+    if "x" not in _TRANSCRIBERS:
+        from .voicequality import default_transcriber
+
+        _TRANSCRIBERS["x"] = default_transcriber()
+    return _TRANSCRIBERS["x"]
+
+
+def _reference_audio(vid: str):
+    from .voicelab import read_wav
+
+    try:
+        if vid.startswith("hd:my:"):
+            from . import voicelab
+
+            cv = voicelab.get("my:" + vid[6:])
+            return read_wav(cv.ref_wav) if cv else None
+        if vid.startswith("hd:d:"):
+            dv = next((x for x in designed() if x.slug == vid[5:]), None)
+            return read_wav(dv.ref_wav) if dv else None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _speak_once(text: str, lang: str, vid: str, direction: dict | None = None,
+                seed: int = 0) -> tuple[np.ndarray, int]:
+    """One engine call."""
     import tempfile
 
     from . import runtimes
@@ -250,16 +371,22 @@ def speak(text: str, lang: str, vid: str, direction: dict | None = None, seed: i
             if not (cv.consent_id or cv.rights):
                 raise RuntimeError(f"“{cv.name}” has no consent record — add one in Voice Lab first.")
             ref, ref_text = cv.ref_wav, cv.ref_text
-        eng = _clone_engine(lang)
+        eng = _clone_engine(lang, getattr(cv, "engine", "") if kind == "my" else "")
         tag = TAGS.get(emo, "") if eng == "fish" else ""
         if eng == "fish" and d.get("style_tag"):  # 3.11 delivery style as a Fish S2 inline direction
             tag = (d["style_tag"] + (" " + tag if tag else "")).strip()
-        req.update(engine=eng, model=str(ensure_model(eng)), ref_audio=str(ref), ref_text=ref_text,
-                   text=(f"{tag} {text}" if tag else text))
+        if eng == "voxcpm":                       # style/emotion as VoxCPM2's parenthesised control
+            ctl = d.get("instruct") or (NOTES.get(emo) if emo != "neutral" else "")
+            req.update(engine=eng, model=str(ensure_model(eng)), ref_audio=str(ref), ref_text=ref_text, text=text,
+                       control=(ctl or "")[:200])
+        else:
+            req.update(engine=eng, model=str(ensure_model(eng)), ref_audio=str(ref), ref_text=ref_text,
+                       text=(f"{tag} {text}" if tag else text))
     with tempfile.TemporaryDirectory() as td:
         out = Path(td) / "line.wav"
-        host = runtimes.EngineHost.get("hdvoice")
-        host.request("hd_tts", None, out=str(out), **req)
+        eng_key = req.get("engine", "")
+        host = runtimes.EngineHost.get(runtime_of(eng_key) if eng_key in ENGINES else "hdvoice")
+        host.request("vox_tts" if eng_key == "voxcpm" else "hd_tts", None, out=str(out), **req)
         a, sr = read_wav(out)
     if a.ndim > 1:
         a = a.mean(1)

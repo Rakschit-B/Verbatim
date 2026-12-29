@@ -247,6 +247,11 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     voice_wav = Path(out["voice"])
     res = {"folder": str(folder), "voice_wav": str(voice_wav), "style": st.name, "duration": job.duration}
     res["voice_mp3"] = _mp3(voice_wav, f"{req.title} (voice)")
+    if len(job.paragraph_ends) >= 2:                  # 3.12: long reads also come as a chaptered audiobook
+        try:
+            res["audiobook"] = str(audiobook(voice_wav, job, req.title))
+        except Exception:  # noqa: BLE001 — an extra; never fail the voiceover for it
+            pass
     from . import mixer
 
     sess = mixer.Session(str(folder), req.title, duck_db=float(min(-4.0, req.music_level + 8.0)))
@@ -274,7 +279,8 @@ def create(req: Request, output_dir, progress=None, synth=None) -> dict:
     res["session"] = str(sess.path)
     say(0.98, "Saving…")
     files = {"Voice only (MP3)": res.get("voice_mp3", ""), "Voice only (WAV)": res["voice_wav"],
-             "Full mix (MP3)": res.get("music_mp3", ""), "Full mix (WAV)": res.get("music_wav", "")}
+             "Full mix (MP3)": res.get("music_mp3", ""), "Full mix (WAV)": res.get("music_wav", ""),
+             "Audiobook (M4B, chapters)": res.get("audiobook", "")}
     record(output_dir, {"id": uuid.uuid4().hex[:12], "title": req.title, "voice_name": req.voice_name,
                         "style": st.name, "created": datetime.now().isoformat(timespec="seconds"),
                         "duration": job.duration, "files": {k: v for k, v in files.items() if v},
@@ -406,3 +412,34 @@ def apply_pronunciations(text: str, table: dict | None = None) -> str:
     for word, say in sorted((table if table is not None else pronunciations()).items(), key=lambda x: -len(x[0])):
         text = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", say, text, flags=re.I)
     return text
+
+
+
+def audiobook(wav: Path, job, title: str) -> Path:
+    """Voice WAV → M4B (AAC) with a chapter per paragraph (Apple Books, VLC, most podcast players)."""
+    from .dub import _ffmpeg
+
+    starts = [0.0]
+    for k in job.paragraph_ends:
+        nxt = k + 1
+        if nxt < len(job.lines) and job.lines[nxt].text.strip():
+            starts.append(float(job.lines[nxt].start))
+    end = float(job.duration or (job.lines[-1].end if job.lines else 0))
+    meta = [";FFMETADATA1", f"title={title}", "artist=Infinite Story · VERBATIM"]
+    for i, s0 in enumerate(starts):
+        e0 = starts[i + 1] if i + 1 < len(starts) else end
+        if e0 - s0 < 0.5:
+            continue
+        first = next((ln.text for ln in job.lines if ln.start >= s0 - 0.01 and ln.text.strip()), "")
+        name = (first[:48] + "…") if len(first) > 48 else first
+        meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={int(s0 * 1000)}", f"END={int(e0 * 1000)}",
+                 f"title=Chapter {i + 1}" + (f" — {name}" if name else "")]
+    mf = wav.with_suffix(".chapters.txt")
+    mf.write_text("\n".join(meta) + "\n", encoding="utf-8")
+    out = wav.with_name(f"{title} — audiobook.m4b")
+    rc, err = _ffmpeg(["-i", str(wav), "-i", str(mf), "-map_metadata", "1", "-map_chapters", "1", "-c:a", "aac",
+                       "-b:a", "128k", "-movflags", "+faststart", str(out)])
+    mf.unlink(missing_ok=True)
+    if rc != 0:
+        raise RuntimeError(err[-300:])
+    return out

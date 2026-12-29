@@ -56,3 +56,33 @@ following third-party components, which remain under their own licences; their n
 
 No code from MacWhisper, TurboScribe, Fireflies, Cockatoo, Suno or ElevenLabs' proprietary services is included;
 those products were studied only for publicly documented features and workflows.
+
+## Added in 3.12
+
+| Component | Use | Licence |
+|---|---|---|
+| Voicebox (jamiepine/voicebox) — approach for reference-audio cleaning, run-on detection and output trimming, reimplemented in `verbatim/voicequality.py` | voice cloning quality | MIT |
+| VoxCPM2 (OpenBMB), `voxcpm` package and `openbmb/VoxCPM2` weights | HD cloning, voice design, 30 languages | Apache-2.0 |
+| 3D-Speaker CAM++ speaker-verification model (sherpa-onnx export) | voice-similarity check of generated takes | Apache-2.0 |
+| Microsoft Authentication Library for Python (msal) | Infinite Story sign-in, admin hub | MIT |
+
+VoiceStudio (debpalash/VoiceStudio) is AGPL-3.0. None of its code is included in VERBATIM; its public feature
+descriptions were used only as product ideas (speech review with retakes, inline pause/speed tags, storage
+clean-up). Ideas are not covered by copyright; code would be, so it was not copied.
+
+### Voicebox — MIT License
+
+Copyright (c) 2026 Voicebox Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

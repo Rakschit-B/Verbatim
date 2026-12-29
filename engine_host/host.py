@@ -177,6 +177,12 @@ def op_music(req: dict, rid):
     return generate(req, lambda f, m: send({"id": rid, "progress": f, "message": m}), _CACHE)
 
 
+def op_vox_tts(req: dict, rid):
+    from engines_voxcpm import speak
+
+    return speak(req, lambda f, m: send({"id": rid, "progress": f, "message": m}))
+
+
 def op_music_train(req: dict, rid):
     from engines_music import train
 
@@ -226,7 +232,7 @@ def op_ping(req: dict, rid):
 
 OPS = {"ping": op_ping, "omnivoice": op_omnivoice, "openvoice_convert": op_openvoice_convert,
        "utmos": op_utmos, "emotion": op_emotion, "music": op_music, "lipsync": op_lipsync,
-       "hd_tts": op_hd_tts, "music_train": op_music_train}
+       "hd_tts": op_hd_tts, "music_train": op_music_train, "vox_tts": op_vox_tts}
 
 
 def main():

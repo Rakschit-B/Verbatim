@@ -246,7 +246,7 @@ def test_hd_voices_hidden_until_installed(monkeypatch, tmp_path):
     assert hdvoice.voices("en") == []
     assert all(not v.id.startswith("hd:") for v in tts.voices_for("en"))
     assert hdvoice.NOTES["whisper"] and hdvoice.TAGS["excited"] == "[excited]"
-    assert set(hdvoice.ENGINES) == {"fish", "qwen-custom", "qwen-design", "qwen-base"}
+    assert set(hdvoice.ENGINES) == {"fish", "qwen-custom", "qwen-design", "qwen-base", "voxcpm"}
 
 
 def test_engine_host_has_hd_op():

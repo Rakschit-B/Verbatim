@@ -135,6 +135,15 @@ def train(req: dict, progress, cache: dict) -> dict:
     import re
     import subprocess
 
+    try:                                            # the trainer's console UI; added after 3.10 runtimes were built
+        import rich  # noqa: F401
+    except ImportError:
+        import subprocess as _sp
+
+        try:
+            _sp.run([sys.executable, "-m", "pip", "install", "--quiet", "rich>=13"], check=False, timeout=300)
+        except Exception:  # noqa: BLE001 — the trainer reports it if it really needs it
+            pass
     cache.clear()                                   # free the generation model: training needs the memory
     try:
         import torch

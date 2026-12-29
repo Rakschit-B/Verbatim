@@ -11,7 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QProgressBar,
-                               QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from . import ui_theme as th
 from .gui_player import Cover, Media, fmt, save_copy
@@ -189,6 +189,7 @@ NAV = [  # key, label, glyph, section
     ("extract", "Extract Audio", "scissors", ""),
     ("library", "Library", "library", "YOURS"),
     ("learn", "Learning", "sparkle", ""),
+    ("storage", "Storage", "trash", ""),
     ("activity", "Activity", "clock", ""),
     ("settings", "Settings", "gear", ""),
 ]
@@ -417,7 +418,7 @@ class TopBar(QWidget):
 class ItemRow(QFrame):
     """One creation: cover · title · type/date · duration · ▶ Play · ⬇ Download (every file) · folder."""
 
-    def __init__(self, it, on_play):
+    def __init__(self, it, on_play, on_delete=None):
         super().__init__()
         self.it = it
         self.setObjectName("card2")
@@ -467,6 +468,13 @@ class ItemRow(QFrame):
         fo.setIcon(th.icon("folder", _t()["sub"], 18))
         fo.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(it.folder)))
         h.addWidget(fo)
+        if on_delete is not None:                       # 3.12: remove what you no longer need
+            rm = QPushButton()
+            rm.setObjectName("iconBtn")
+            rm.setToolTip("Delete (moves it to the Trash)")
+            rm.setIcon(th.icon("trash", _t()["sub"], 18))
+            rm.clicked.connect(lambda: on_delete(it))
+            h.addWidget(rm)
 
 
 def play_item(it):
@@ -507,6 +515,11 @@ class LibraryPage(QWidget):
         b.setObjectName("ghost")
         b.clicked.connect(self.reload)
         row.addWidget(b)
+        st = QPushButton("Storage & clean-up…")
+        st.setObjectName("ghost")
+        st.setToolTip("See what takes space — old work, voices, sounds, caches, models — and delete it")
+        st.clicked.connect(lambda: self.w.go("storage"))
+        row.addWidget(st)
         v.addLayout(row)
         self.note = _label("", "hint")
         v.addWidget(self.note)
@@ -527,6 +540,20 @@ class LibraryPage(QWidget):
         self.items = everything(self.w.s.output_dir)
         self.fill()
 
+    def delete_item(self, it):
+        from . import storage
+
+        target, size = storage.creation_target(it, self.w.s.output_dir)
+        if not target:
+            return
+        if QMessageBox.question(self, "Delete", f"Delete “{it.title}” ({storage.human(size)})?\n\nIt moves to "
+                                f"the Trash, so you can still restore it.") != QMessageBox.Yes:
+            return
+        res = storage.delete_paths(target)
+        if res["failed"]:
+            QMessageBox.warning(self, "Delete", "Could not delete: " + "; ".join(r for _n, r in res["failed"]))
+        self.reload()
+
     def fill(self):
         while self.list.count():
             it = self.list.takeAt(0)
@@ -539,7 +566,8 @@ class LibraryPage(QWidget):
         queue = [(i.play, i.title, i.sub) for i in shown if i.play]
         for it in shown[:300]:
             self.list.addWidget(ItemRow(it, lambda x, queue=queue: Media.get().load(x.play, x.title, x.sub,
-                                                                                      queue=queue)))
+                                                                                      queue=queue),
+                                        on_delete=self.delete_item))
         self.list.addStretch()
         self.note.setText(f"{len(shown)} item(s) in {self.w.s.output_dir}" if shown else
                           "Nothing here yet — everything you make in VERBATIM appears in this library, ready to play "

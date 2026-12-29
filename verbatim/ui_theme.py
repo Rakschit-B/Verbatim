@@ -199,6 +199,10 @@ QPushButton#pillBtn {{ border-radius:18px; padding:0 16px; min-height:36px; max-
 QPushButton#pillBtn[accent="true"], QPushButton#primary {{ background:{g}; color:white; border:0; border-radius:18px;
   padding:0 18px; min-height:36px; font-weight:700; }}
 QPushButton#pillBtn[accent="true"]:hover, QPushButton#primary:hover {{ background:{gh}; }}
+QPushButton#danger {{ background:#E0313F; color:white; border:0; border-radius:18px; padding:8px 16px;
+  font-weight:600; }}
+QPushButton#danger:hover {{ background:#C42634; }}
+QPushButton#danger:disabled {{ background:#E9A2A8; }}
 QPushButton#ghost {{ background:transparent; border:1px solid {t['border']}; border-radius:18px; padding:0 14px;
   min-height:36px; font-weight:600; }}
 QPushButton#ghost:hover {{ background:{t['hover']}; }}

@@ -519,7 +519,13 @@ def _speak_cached(job: VoiceJob, synth, ln: Line, sid, speed: float, dirn: dict)
     if ln.take and old is not None:
         synth.seed = int(old) + 1000 * ln.take
     try:
-        if nat > 0:
+        from . import texttags
+
+        if texttags.has_tags(ln.text):              # 3.12 inline [pause 500ms], [slow]…[/slow], [spell], [[w|say]]
+            keep = str(sid).startswith("hd:")
+            a = texttags.render(ln.text, lambda t, m: synth.speak(t, job.tgt_lang, sid, speed * m, dirn), SR,
+                                keep_perform=keep)
+        elif nat > 0:
             from .humanize import assemble
 
             a = assemble(lambda t, sp: synth.speak(t, job.tgt_lang, sid, sp, dirn), ln.text, speed,
@@ -669,8 +675,10 @@ def _has_video(media: Path) -> bool:
 def write_text_outputs(job: VoiceJob, folder: Path, stem: str, lang: str) -> dict:
     from .exporters import stamp
 
+    from .texttags import has_tags, plain
+
     out = {}
-    cues = subtitle_cues(job.lines)
+    cues = [(s_, e_, plain(t) if has_tags(t) else t) for s_, e_, t in subtitle_cues(job.lines)]
     srt = folder / f"{stem} — {lang}.srt"
     srt.write_text("".join(f"{i}\n{stamp(s, ',')} --> {stamp(e, ',')}\n{t}\n\n" for i, (s, e, t) in enumerate(cues, 1)),
                    encoding="utf-8")

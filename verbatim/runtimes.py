@@ -41,12 +41,18 @@ RUNTIMES = {
               "packages": _TORCH + ["transformers>=4.51,<4.58", "diffusers", "accelerate>=1.10", "einops",
                                     "safetensors", "soundfile", "scipy", "loguru", "numba", "toml", "tqdm",
                                     "pyyaml", "peft>=0.18", "vector-quantize-pytorch>=1.27", "librosa",
-                                    "huggingface_hub", "xxhash", "rich>=13"]
+                                    "huggingface_hub", "xxhash"]
                                    + (["mlx>=0.25.2", "mlx-lm>=0.20"] if IS_MAC and platform.machine() == "arm64" else []),
               "check": ["torch", "torchaudio", "transformers", "diffusers", "loguru", "tqdm", "yaml", "soundfile",
-                        "einops", "vector_quantize_pytorch", "rich"],
+                        "einops", "vector_quantize_pytorch"],
               "source": ("https://github.com/ace-step/ACE-Step-1.5/archive/{commit}.zip",
                          "ca1e85fe9430179831e6bc6be790c332190a3866")},
+    # 3.12 VoxCPM2 (OpenBMB, Apache-2.0): 48 kHz cloning + voice design + style control, 30 languages incl. Hindi.
+    # PyTorch on every platform (MPS on Apple Silicon, CUDA on NVIDIA, else CPU).
+    "voxcpm": {"label": "VoxCPM2 — studio-quality cloning and voice design (30 languages, Hindi included)",
+               "size_mb": 1500,
+               "packages": _TORCH + ["voxcpm>=2.0.3,<3", "soundfile", "numpy<2.4"],
+               "check": ["torch", "voxcpm", "soundfile"]},
     # 3.8 HD voices: Fish Audio S2 Pro + Qwen3-TTS (MLX on Apple Silicon, PyTorch elsewhere)
     "hdvoice": ({"label": "HD voices — Fish Audio S2 Pro and Qwen3-TTS on the Mac GPU (MLX)",
                  "size_mb": 600,

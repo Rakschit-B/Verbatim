@@ -482,8 +482,20 @@ class CharactersTab(QWidget):
             b.setObjectName("link")
             b.clicked.connect(fn)
             row.addWidget(b)
+        if str(ch.voice).startswith("my:"):            # 3.12: improve a learned voice
+            pb = QPushButton("Improve voice…")
+            pb.setObjectName("link")
+            pb.setToolTip("Samples, transcripts, quality, engine and consistency for this learned voice")
+            pb.clicked.connect(lambda _=False, c=ch: self.profile(c))
+            row.addWidget(pb)
         v.addLayout(row)
         return f
+
+    def profile(self, ch):
+        from .gui_voiceprofile import open_profile
+
+        open_profile(self, ch.voice)
+        self.refresh()
 
     def new(self):
         ch = CharacterDialog.ask(self)
@@ -760,15 +772,15 @@ def learn_voice(files: list[str], answers: dict, mine: bool, person: str, form: 
     cv = voicelab.create_from_recording(files[0], answers["name"], answers["gender"], character, answers["lang"],
                                         owner=person, rights="self" if mine else "signed consent form",
                                         consent_id=e["id"], progress=lambda f, m: say(0.8 * f, m))
-    extra = []
-    for i, f in enumerate(files[1:]):
+    for i, f in enumerate(files[1:]):           # 3.12: every recording becomes a scored sample of the voice
         say(0.8 + 0.15 * i / max(1, len(files) - 1), f"Adding recording {i + 2} of {len(files)}…")
-        dest = cv.folder / f"extra_{i + 1}{Path(f).suffix.lower()}"
-        shutil.copy2(f, dest)
-        extra.append(dest.name)
-    if extra:
-        cv.extra_refs = list(cv.extra_refs or []) + extra
-        voicelab.save(cv)
+        try:
+            voicelab.add_sample(cv, f)
+        except Exception:  # noqa: BLE001 — one bad file should not lose the voice
+            dest = cv.folder / f"extra_{i + 1}{Path(f).suffix.lower()}"
+            shutil.copy2(f, dest)
+            cv.extra_refs = list(cv.extra_refs or []) + [dest.name]
+            voicelab.save(cv)
     ch = characters.save(characters.Character("", answers["name"], answers["gender"], answers["age"],
                                               answers["country"], answers["tone"], answers["lang"], voice=cv.id,
                                               notes=f"Learned from {len(files)} recording(s)"))

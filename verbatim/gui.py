@@ -594,6 +594,11 @@ class Window(QMainWindow):
         self.live = LivePage(self)                       # 15
         self.live.log.connect(self.say)
         self.pages.addWidget(self.live)
+        from .gui_storage import StoragePage
+
+        self.storage = StoragePage(self)                 # 16  (3.12)
+        self.storage.log.connect(self.say)
+        self.pages.addWidget(self.storage)
         body.addWidget(self.pages)
         body.addWidget(self.right)
         body.setStretchFactor(0, 1)
@@ -710,6 +715,7 @@ class Window(QMainWindow):
         "home": ("Home", "What do you want to make today?"),
         "transcribe": ("Transcribe", "Every word, on the record — batch videos and audio to exact text."),
         "live": ("Live Call", "Record a call, read it live, and share a re-checked transcript."),
+        "storage": ("Storage & clean-up", "See what VERBATIM keeps and delete old work, voices, songs and caches."),
         "voiceover": ("Voiceover Studio", "Scripts, dialogues and characters — voice alone, or with music, beats and SFX."),
         "voice": ("Voice Studio", "Translate, direct and perform with your consented voices."),
         "music": ("Music", "Write it, cast the singers, own the song."),
@@ -743,13 +749,14 @@ class Window(QMainWindow):
             b.setChecked(False)
         self.nav_group.setExclusive(True)
         idx = {"voice": 6, "music": 7, "video": 8, "home": 9, "library": 10, "voiceover": 11, "film": 12,
-               "extract": 13, "learn": 14, "live": 15}[key]
+               "extract": 13, "learn": 14, "live": 15, "storage": 16}[key]
         refresh = {"voice": lambda: self.voice.refresh_sources(),
                    "music": lambda: (self.music.refresh_library(), self.music.fill_engines()),
                    "video": lambda: self.video.refresh(), "home": lambda: self.home.refresh(),
                    "library": lambda: self.creations.reload(), "voiceover": lambda: self.vo.refresh(),
                    "film": lambda: self.film.refresh(), "extract": lambda: self.extract.refresh(),
-                   "learn": lambda: self.learn.refresh(), "live": lambda: self.live.refresh()}.get(key)
+                   "learn": lambda: self.learn.refresh(), "live": lambda: self.live.refresh(),
+                   "storage": lambda: self.storage.refresh()}.get(key)
         # 3.9: switch first, refresh after — a failing refresh must never leave you stuck on the old page
         self.pages.setCurrentIndex(idx)
         self.set_masthead(key)
@@ -764,6 +771,33 @@ class Window(QMainWindow):
         self.set_masthead(key)
 
     # ------------------------------------------------------------------ 3.10 notifications
+    def _recheck_access(self):
+        """Quietly confirm with Microsoft that the account is still active (every start, then every 6 hours)."""
+        from . import access
+
+        if access.exempt():
+            return
+
+        class _R(QObject):
+            done = Signal(str)
+
+            def run(self_):
+                self_.done.emit(access.recheck())
+        self._acc = _R()
+
+        def got(state):
+            if state in ("revoked", "none"):
+                from .gui_signin import SignInDialog
+
+                self.hide()
+                if SignInDialog(None, "Your Infinite Story sign-in is no longer valid.").exec() != SignInDialog.Accepted:
+                    QApplication.quit()
+                    return
+                self.show()
+            QTimer.singleShot(6 * 3600 * 1000, self._recheck_access)
+        qt_workers.connect_main(self._acc.done, got)
+        self._acc_t = qt_workers.start(self._acc, self._acc.run, [self._acc.done])
+
     def _apply_team_learning(self):
         try:
             from . import team
@@ -2045,6 +2079,26 @@ class Window(QMainWindow):
         iv.setContentsMargins(0, 0, 8, 0)
         iv.setSpacing(14)
 
+        from . import access
+
+        iv.addWidget(label("Account", "h3"))
+        who = access.signed_in_email()
+        row = QHBoxLayout()
+        row.addWidget(label(f"Signed in as {who} (Infinite Story)" if who else
+                            "Not signed in — developer build" if access.exempt() else "Not signed in", "sub"), 1)
+        b = QPushButton("Sign out")
+        b.setEnabled(bool(who))
+        b.setToolTip("Sign out of VERBATIM on this computer — the next start asks for an Infinite Story sign-in")
+
+        def _sign_out():
+            if QMessageBox.question(self, "Sign out", "Sign out and close VERBATIM?") == QMessageBox.Yes:
+                access.sign_out()
+                QApplication.quit()
+        b.clicked.connect(_sign_out)
+        row.addWidget(b)
+        iv.addLayout(row)
+        iv.addWidget(hline())
+
         iv.addWidget(label("Appearance", "h3"))
         row = QHBoxLayout()
         row.addWidget(label("Theme", "sub"))
@@ -2863,8 +2917,13 @@ def _app():
 
 def main():
     app = _app()
+    from .gui_signin import gate
+
+    if not gate():                       # 3.12: Infinite Story team only
+        return 0
     w = Window()
     w.show()
+    QTimer.singleShot(4000, w._recheck_access)
     code = app.exec()
     from . import qt_workers
 

@@ -112,7 +112,7 @@ def test_learn_voice_records_consent(monkeypatch, tmp_path):
                                                              country="United States", tone="inspiring", lang="en"),
                                   True, "Test Person")
     cv = voicelab.get(ch.voice)
-    assert cv and cv.consent_id and cv.extra_refs and ch.country == "United States"
+    assert cv and cv.consent_id and len(cv.samples) == 2 and ch.country == "United States"
     assert consent.ConsentRegister().entries[0]["person"] == "Test Person"
 
 

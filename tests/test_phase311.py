@@ -191,6 +191,9 @@ def test_music_train_runs_preprocess_then_training(monkeypatch, tmp_path):
         def wait(self):
             return 0
 
+    import types
+
+    monkeypatch.setitem(sys.modules, "rich", types.ModuleType("rich"))
     monkeypatch.setattr("subprocess.Popen", P)
     seen = []
     res = engines_music.train({"project_root": str(tmp_path / "ace"), "dataset_json": str(tmp_path / "d.json"),

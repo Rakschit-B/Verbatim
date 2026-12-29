@@ -45,6 +45,10 @@ class CustomVoice:
     created: str = ""
     eleven_id: str = ""         # ElevenLabs instant-clone id, once uploaded
     extra_refs: list = field(default_factory=list)   # more reference clips (file names) for emotion range
+    samples: list = field(default_factory=list)      # 3.12: [{"file", "text", "seconds", "quality", "use"}]
+    engine: str = ""            # 3.12: preferred HD cloning engine ("" = best available)
+    seed: int = 0               # 3.12: locked seed for a consistent voice (0 = vary)
+    quality: int = 0            # 3.12: reference quality score 0–100
 
     @property
     def slug(self) -> str:
@@ -308,10 +312,13 @@ def create_from_recording(path: str | Path, name: str, gender: str = "female", c
     if remove_music:
         v, _ = separate(stereo, sr, (lambda f, m: progress(0.05 + 0.6 * f, m)) if progress else None)
         voice = v.mean(1)
-    s, e = pick_reference(voice, sr)
-    clip = voice[int(s * sr):int(e * sr)]
-    clip = clip / max(1e-6, float(np.abs(clip).max())) * 0.9
+    from .voicequality import best_window, preprocess_reference, quality
+
+    clean = preprocess_reference(voice, sr)
+    s_, e_ = best_window(clean, sr)                    # 3.12: the cleanest 6–15 s, cut at quiet points
+    clip = preprocess_reference(clean[s_:e_], sr)
     ref = resample(clip, sr, REF_SR)
+    q = quality(ref, REF_SR, music=False if remove_music else None)
     if progress:
         progress(0.8, "Listening to the reference clip…")
     if not ref_text:
@@ -321,11 +328,102 @@ def create_from_recording(path: str | Path, name: str, gender: str = "female", c
             ref_text = ""
     cv = CustomVoice(f"my:{unique_slug(name)}", name.strip(), gender, character, lang, ref_text, Path(path).name,
                      owner, rights, consent_id, datetime.now().isoformat(timespec="seconds"))
+    cv.quality = q.score
+    cv.folder.mkdir(parents=True, exist_ok=True)
+    write_wav(cv.folder / "sample-01.wav", ref, REF_SR)
+    cv.samples = [{"file": "sample-01.wav", "text": ref_text, "seconds": round(len(ref) / REF_SR, 1),
+                   "quality": q.score, "issues": q.issues, "use": True}]
     save(cv, ref)
     # keep the cleaned full voice too: more reference material for emotion range and cloud cloning
     write_wav(cv.folder / "full_voice.wav", resample(voice, sr, REF_SR), REF_SR)
     if progress:
         progress(1.0, f"Voice “{cv.name}” is ready")
+    return cv
+
+
+# ------------------------------------------------------------------ 3.12 voice profiles: several samples per voice
+def add_sample(cv: CustomVoice, path: str | Path, text: str = "", remove_music: bool | None = None,
+               progress=None) -> dict:
+    """Another recording of the same (consented) voice: more range — calm, excited, questions, other words."""
+    from .voicequality import best_window, preprocess_reference, quality
+
+    sr = 44100
+    stereo = decode(path, sr, 2)
+    mono = stereo.mean(1)
+    if remove_music is None:
+        remove_music = music_likely(mono, sr)
+    if remove_music:
+        v, _ = separate(stereo, sr, progress)
+        mono = v.mean(1)
+    clean = preprocess_reference(mono, sr)
+    a, b = best_window(clean, sr)
+    clip = resample(preprocess_reference(clean[a:b], sr), sr, REF_SR)
+    q = quality(clip, REF_SR, music=False if remove_music else None)
+    if not text:
+        try:
+            text = transcribe_clip(resample(clip, REF_SR, 16000), cv.lang)
+        except Exception:  # noqa: BLE001
+            text = ""
+    n = len(cv.samples) + 1
+    while (cv.folder / f"sample-{n:02d}.wav").exists():
+        n += 1
+    name = f"sample-{n:02d}.wav"
+    write_wav(cv.folder / name, clip, REF_SR)
+    smp = {"file": name, "text": text, "seconds": round(len(clip) / REF_SR, 1), "quality": q.score,
+           "issues": q.issues, "use": q.score >= 40}
+    cv.samples.append(smp)
+    rebuild_reference(cv)
+    return smp
+
+
+def set_sample(cv: CustomVoice, index: int, text: str | None = None, use: bool | None = None):
+    smp = cv.samples[index]
+    if text is not None:
+        smp["text"] = text.strip()
+    if use is not None:
+        smp["use"] = bool(use)
+    rebuild_reference(cv)
+
+
+def remove_sample(cv: CustomVoice, index: int):
+    smp = cv.samples.pop(index)
+    try:
+        (cv.folder / smp["file"]).unlink()
+    except OSError:
+        pass
+    rebuild_reference(cv)
+
+
+def rebuild_reference(cv: CustomVoice, max_seconds: float = 24.0) -> CustomVoice:
+    """reference.wav + ref_text from the chosen samples, best first (the engines read one reference)."""
+    from .voicequality import combine
+
+    if not cv.samples:
+        return save(cv)
+    use = [s for s in cv.samples if s.get("use", True) and (cv.folder / s["file"]).exists()] or cv.samples[:1]
+    use = sorted(use, key=lambda s: -int(s.get("quality", 0)))
+    parts = []
+    for smp in use:
+        a, sr = read_wav(cv.folder / smp["file"])
+        parts.append((resample(a.mean(1) if a.ndim > 1 else a, sr, REF_SR), smp.get("text", "")))
+    ref, text = combine(parts, REF_SR, max_seconds)
+    cv.ref_text = text
+    cv.quality = int(round(np.mean([int(s.get("quality", 0)) for s in use])))
+    return save(cv, ref)
+
+
+def migrate_samples(cv: CustomVoice) -> CustomVoice:
+    """Voices made before 3.12 have one reference and no sample list."""
+    if not cv.samples and cv.ref_wav.exists():
+        from .voicequality import quality
+
+        a, sr = read_wav(cv.ref_wav)
+        q = quality(a.mean(1) if a.ndim > 1 else a, sr, music=False)
+        shutil.copy(cv.ref_wav, cv.folder / "sample-01.wav")
+        cv.samples = [{"file": "sample-01.wav", "text": cv.ref_text, "seconds": round(len(a) / sr, 1),
+                       "quality": q.score, "issues": q.issues, "use": True}]
+        cv.quality = q.score
+        save(cv)
     return cv
 
 

@@ -35,6 +35,11 @@ def main(dest: Path):
         tmp.unlink()
     for eng in ("st", "ko", "zv"):
         tts.ensure(eng, say, root=m / "tts")
+    spk = m / "speaker" / "campplus_en_voxceleb_16k.onnx"      # 3.12 voice-similarity checks (Apache-2.0, 28 MB)
+    if not spk.exists():
+        from verbatim.voicequality import SPK_URL
+
+        fetch(SPK_URL, spk, say, "speaker model")
     sep = m / "separation" / "UVR-MDX-NET-Voc_FT.onnx"
     if not sep.exists():
         fetch(UVR, sep, say, "UVR")
